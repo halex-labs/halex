@@ -23,6 +23,17 @@ class TrainingTask(BaseModel):
             )
         ),
     ]
+    evaluation_criteria: Annotated[
+        list[str],
+        Field(
+            description=(
+                "3-5 concrete, independently checkable criteria a good "
+                "solution to this exercise must meet. Each criterion is one "
+                "sentence and can be judged as met or not met."
+            ),
+            default_factory=list,
+        ),
+    ]
 
 
 class TrainingTaskList(BaseModel):
@@ -31,3 +42,7 @@ class TrainingTaskList(BaseModel):
     @property
     def task_prompts(self) -> list[str]:
         return [task.task for task in self.tasks]
+
+    @property
+    def criteria_by_task(self) -> dict[str, list[str]]:
+        return {task.task: task.evaluation_criteria for task in self.tasks}

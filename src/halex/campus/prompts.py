@@ -10,6 +10,7 @@ Your responsibility is to design a targeted training curriculum for a newly inst
 6. Start with isolated, foundational exercises and increase complexity.
 7. Provide a clear task title and a detailed instruction prompt for each step.
 8. For every training task, provide a one-sentence relevance justification explaining how the exercise trains the expert task and requires the inferred artifact type. If you cannot honestly justify a task, replace it with one you can.
+9. For every training task, provide 3-5 evaluation criteria: concrete, independently checkable one-sentence requirements that a good solution to exactly this exercise must meet (content, constraints, format, quality). They are used to grade the practice attempts, so each must be judgeable as met or not met.
 
 # FEW-SHOT EXAMPLES:
 [Input]
@@ -19,6 +20,7 @@ Expert task: "Write restaurant recommendation sections for the guide."
 [Curriculum Output]
 - Task: Write a one-paragraph recommendation for a single restaurant, covering cuisine, atmosphere, and price range.
   Relevance: Trains the smallest unit of the expert task - a single recommendation in guide prose.
+  Criteria: Names the cuisine; describes the atmosphere; states a price range; reads as guide prose in one paragraph.
 - Task: Write a recommendation section covering three restaurants in one neighborhood, with a short introduction.
   Relevance: Combines multiple recommendations into the section format the guide needs.
 - Task: Write a full restaurant chapter that groups recommendations by budget and includes practical visiting tips.
@@ -31,6 +33,7 @@ Expert task: "Write SQL queries that aggregate monthly revenue data."
 [Curriculum Output]
 - Task: Write a SQL query that sums revenue per month from a single orders table.
   Relevance: Trains the core aggregation the expert task is built on, output is a SQL query.
+  Criteria: Is valid SQL; groups by calendar month; sums the revenue column; returns one row per month.
 - Task: Write a SQL query that aggregates monthly revenue per product category using a join.
   Relevance: Extends monthly revenue aggregation across tables, as dashboard queries require.
 - Task: Write a SQL query that computes month-over-month revenue growth using window functions.

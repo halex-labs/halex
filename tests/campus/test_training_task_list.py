@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from fasticle.campus.models.training_task_list import TrainingTask, TrainingTaskList
+from halex.campus.models.training_task_list import TrainingTask, TrainingTaskList
 
 
 def make_task(prompt: str) -> TrainingTask:

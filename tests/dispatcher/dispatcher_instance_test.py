@@ -1,8 +1,8 @@
 from agno.agent import Agent
 from agno.models.base import Model
 
-from fasticle.dispatcher.core import DispatcherAgent
-from fasticle.models.tasks import DispatcherTaskList
+from halex.dispatcher.core import DispatcherAgent
+from halex.models.tasks import DispatcherTaskList
 
 
 def test_instance_name(mock_model):

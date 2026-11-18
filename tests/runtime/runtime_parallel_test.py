@@ -4,8 +4,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from fasticle.models.tasks import CasterTask, CasterTaskList, RuntimeTask
-from fasticle.runtime.core import Runtime
+from halex.models.tasks import CasterTask, CasterTaskList, RuntimeTask
+from halex.runtime.core import Runtime
 
 LOGGER = __import__("logging").getLogger(__name__)
 

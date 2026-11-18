@@ -1,18 +1,18 @@
 import logging
 import sys
 
-PACKAGE_LOGGER_NAME = "fasticle"
+PACKAGE_LOGGER_NAME = "halex"
 
 # Attribute set on handlers created here so re-enabling replaces them
 # instead of stacking duplicates.
-_HANDLER_MARKER = "_fasticle_verbose_handler"
+_HANDLER_MARKER = "_halex_verbose_handler"
 
 _FORMAT = "%(asctime)s [%(levelname)8s] %(name)s: %(message)s"
 _DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 
-def enable_verbose_logging(log_file: str | None = "fasticle.log") -> logging.Logger:
-    """Log every pipeline step of the `fasticle` package to the console and,
+def enable_verbose_logging(log_file: str | None = "halex.log") -> logging.Logger:
+    """Log every pipeline step of the `halex` package to the console and,
     unless `log_file` is None, to a file.
 
     Console output goes to stderr. Safe to call repeatedly: previously

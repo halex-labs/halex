@@ -1,11 +1,11 @@
-from fasticle.models.tasks import CasterTaskList
+from halex.models.tasks import CasterTaskList
 from agno.run.agent import RunOutput
 import logging
 
 import pytest
 
-from fasticle.campus.core import Campus
-from fasticle.caster.core import CasterAgent
+from halex.campus.core import Campus
+from halex.caster.core import CasterAgent
 
 LOGGER = logging.getLogger(__name__)
 

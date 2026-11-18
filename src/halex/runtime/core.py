@@ -11,9 +11,9 @@ from agno.workflow import StepInput, StepOutput
 from dotenv import load_dotenv
 from pydantic import BaseModel
 
-from fasticle.campus.models.expert_config import ExpertConfig
-from fasticle.models.tasks import CasterTask, CasterTaskList, RuntimeTask, RuntimeTaskList
-from fasticle.runtime.prompts import (
+from halex.campus.models.expert_config import ExpertConfig
+from halex.models.tasks import CasterTask, CasterTaskList, RuntimeTask, RuntimeTaskList
+from halex.runtime.prompts import (
     DEPENDENCY_CONTEXT_PREAMBLE,
     ORIGINAL_REQUEST_PREAMBLE,
     TASK_EXECUTION_INSTRUCTIONS,

@@ -1,4 +1,4 @@
-from fasticle.dispatcher.prompts import DISPATCHER_SYSTEM_PROMPT
+from halex.dispatcher.prompts import DISPATCHER_SYSTEM_PROMPT
 
 
 class TestDispatcherSystemPrompt:

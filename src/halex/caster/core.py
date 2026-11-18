@@ -1,17 +1,47 @@
 import copy
 import logging
 import os
+import time
 from functools import wraps
+from typing import Annotated
 
 from agno.agent import Agent
 from agno.models.base import Model
+from agno.run.agent import RunOutput
+from pydantic import BaseModel, Field
 
-from fasticle.campus.core import Campus
-from fasticle.caster.prompts import build_casting_prompt, build_training_prompt
+from halex.campus.core import Campus
+from halex.caster.prompts import (
+    build_casting_prompt,
+    build_new_expert_spec_prompt,
+    build_training_prompt,
+)
+from halex.decision.client import DecisionModel
+from halex.decision.routing import (
+    DEFAULT_FIT_THRESHOLD,
+    RoutingDecision,
+    score_experts,
+    select_experts,
+)
 
-from fasticle.models.tasks import CasterTaskList, DispatcherTaskList
+from halex.models.tasks import (
+    CasterTask,
+    CasterTaskList,
+    DispatcherTask,
+    DispatcherTaskList,
+)
 
 logger = logging.getLogger(__name__)
+
+
+class NewExpertSpec(BaseModel):
+    expert_name: Annotated[str, Field(description="snake_case ID of the new expert.")]
+    short_description: Annotated[
+        str, Field(description="One-line description of the expert's specialty.")
+    ]
+    expert_task: Annotated[
+        str, Field(description="Task the expert must master, for its whole theme.")
+    ]
 
 
 class CasterAgent(Agent):
@@ -20,6 +50,10 @@ class CasterAgent(Agent):
     global_task: str
     model: Model
     multi_expert_mode: bool
+    decision_model: DecisionModel | None
+    fit_threshold: float
+    max_experts_per_task: int
+    routing_decisions: list[RoutingDecision]
 
     @wraps(Agent.__init__)
     def __init__(
@@ -28,8 +62,16 @@ class CasterAgent(Agent):
         campus: Campus,
         global_task: str,
         multi_expert_mode: bool = False,
+        decision_model: DecisionModel | None = None,
+        fit_threshold: float = DEFAULT_FIT_THRESHOLD,
+        max_experts_per_task: int = 3,
         **kwargs,
     ):
+        """With a ``decision_model``, routing is done by the decision model
+        (one yes/no fit question per expert) instead of the LLM; the LLM only
+        specifies new experts when no expert reaches ``fit_threshold``. In
+        multi-expert mode, all fitting experts (best first, at most
+        ``max_experts_per_task``) are assigned."""
         super().__init__()
 
         self.model = model
@@ -40,6 +82,11 @@ class CasterAgent(Agent):
         self.campus = campus
         self.global_task = global_task
         self.multi_expert_mode = multi_expert_mode
+        self.decision_model = decision_model
+        self.fit_threshold = fit_threshold
+        self.max_experts_per_task = max_experts_per_task
+        # Decisions of the most recent run (reset on every run).
+        self.routing_decisions = []
 
     def _expert_repr(self) -> str:
         experts = self.campus.get_experts()
@@ -154,11 +201,89 @@ class CasterAgent(Agent):
                 "alternatives over them: " + ", ".join(recently_prepared)
             )
 
+    def _specify_new_expert(self, sub_task: str) -> NewExpertSpec:
+        existing = [e.name for e in self.campus.get_experts()]
+        planner = Agent(
+            model=copy.deepcopy(self.model),
+            system_message=build_new_expert_spec_prompt(self.global_task, existing),
+            output_schema=NewExpertSpec,
+        )
+        return NewExpertSpec.model_validate(planner.run(input=sub_task).content)
+
+    def _route_task(self, task: DispatcherTask) -> RoutingDecision:
+        experts = self.campus.get_experts()
+        start = time.perf_counter()
+        probabilities = score_experts(
+            self.decision_model, self.global_task, task.description, experts
+        )
+        max_experts = self.max_experts_per_task if self.multi_expert_mode else 1
+        assigned = select_experts(probabilities, self.fit_threshold, max_experts)
+        logger.info(
+            "Routing [%s] in %.2fs: %s",
+            task.task_id,
+            time.perf_counter() - start,
+            {k: round(v, 3) for k, v in probabilities.items()},
+        )
+
+        decision = RoutingDecision(
+            task_id=task.task_id,
+            task_description=task.description,
+            probabilities=probabilities,
+            assigned=assigned,
+        )
+        if assigned:
+            return decision
+
+        # No expert reaches the threshold (or the pool is empty): train one.
+        spec = self._specify_new_expert(task.description)
+        name = self.campus.train_new_expert(
+            expert_name=spec.expert_name,
+            expert_task=spec.expert_task,
+            description=spec.short_description,
+            closest_existing_expert="none",
+        )
+        decision.trained_new = name
+        decision.assigned = [name]
+        return decision
+
+    def _run_decision_routing(self, task_context) -> RunOutput:
+        """Decision-model Caster: route every sub-task deterministically. Sub-
+        tasks are routed in order, so an expert trained for one sub-task is
+        already a candidate for the following ones."""
+        if isinstance(task_context, str):
+            task_context = DispatcherTaskList.model_validate_json(task_context)
+        if not isinstance(task_context, DispatcherTaskList):
+            raise TypeError(
+                "Decision routing expects a DispatcherTaskList, got "
+                f"{type(task_context).__name__}"
+            )
+
+        self.routing_decisions = []
+        cast_tasks: list[CasterTask] = []
+        for task in task_context.task_list:
+            decision = self._route_task(task)
+            self.routing_decisions.append(decision)
+            cast_tasks.append(
+                CasterTask(**task.model_dump(), agent_ids=decision.assigned)
+            )
+            logger.info("Cast [%s] -> experts %s", task.task_id, decision.assigned)
+
+        return RunOutput(
+            agent_id=self.id,
+            agent_name=self.name,
+            content=CasterTaskList(task_list=cast_tasks),
+            content_type=CasterTaskList.__name__,
+        )
+
     @wraps(Agent.run)
     def run(self, *args, **kwargs):
         task_context = kwargs.get("input")
         if task_context is None and args:
             task_context = args[0]
+
+        if self.decision_model is not None:
+            logger.debug("Caster input (decision routing):\n%s", task_context)
+            return self._run_decision_routing(task_context)
 
         # The workflow hands the task list over as a Pydantic model, which
         # would reach the LLM as Python repr. Render it as the same XML

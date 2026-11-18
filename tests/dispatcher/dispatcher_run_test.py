@@ -1,5 +1,5 @@
-from fasticle.models.tasks import DispatcherTaskList
-from fasticle.dispatcher.core import DispatcherAgent
+from halex.models.tasks import DispatcherTaskList
+from halex.dispatcher.core import DispatcherAgent
 from agno.agent import Agent
 from agno.run.agent import RunOutput
 

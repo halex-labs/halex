@@ -1,12 +1,12 @@
 import logging
 
-from fasticle.models.tasks import DispatcherTaskList
+from halex.models.tasks import DispatcherTaskList
 from functools import wraps
 
 from agno.agent import Agent
 from agno.models.base import Model
 
-from fasticle.dispatcher.prompts import DISPATCHER_SYSTEM_PROMPT
+from halex.dispatcher.prompts import DISPATCHER_SYSTEM_PROMPT
 
 logger = logging.getLogger(__name__)
 
