@@ -1,6 +1,6 @@
 [project]
-name = "FastICLE"
-version = "1.0.2"
+name = "halex"
+version = "0.1.0"
 description = "Multi-agent framework that trains and orchestrates specialized Expert Agents on-demand via In-Context Reinforcement Learning."
 readme = "README.md"
 requires-python = ">=3.13"
@@ -20,6 +20,7 @@ dependencies = [
     "agno>=2.6.9",
     "fastapi>=0.136.3",
     "fasticrl==1.1.1",
+    "httpx>=0.28.1",
     "python-dotenv>=1.2.2",
 ]
 

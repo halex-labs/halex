@@ -61,7 +61,7 @@ jobs:
 
     environment:
       name: pypi
-      url: https://pypi.org/project/fasticle/${{ github.event.release.name }}
+      url: https://pypi.org/project/halex/${{ github.event.release.name }}
 
     steps:
       - name: Retrieve release distributions

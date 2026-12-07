@@ -3,9 +3,9 @@ from unittest.mock import MagicMock
 from agno.agent import Agent
 from agno.workflow import StepInput
 
-from fasticle.assembler.core import ASSEMBLER_INPUT_PROMPT, Assembler, AssemblerAgent
-from fasticle.assembler.prompts import ASSEMBLER_AGENT_PROMPT
-from fasticle.models.tasks import RuntimeTask, RuntimeTaskList
+from halex.assembler.core import ASSEMBLER_INPUT_PROMPT, Assembler, AssemblerAgent
+from halex.assembler.prompts import ASSEMBLER_AGENT_PROMPT
+from halex.models.tasks import RuntimeTask, RuntimeTaskList
 
 
 class TestAssemblerInstantiation:

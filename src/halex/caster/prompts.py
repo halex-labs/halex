@@ -205,3 +205,37 @@ def build_casting_prompt(
         global_task=global_task,
         available_experts=available_experts,
     )
+
+
+# ── Decision-Caster: new expert specification ─────────────────────────────────
+# With a decision model as Caster, routing itself is a classification; the
+# LLM is only asked to describe the expert that has to be trained when no
+# existing expert fits.
+NEW_EXPERT_SPEC_SYSTEM_PROMPT = """
+You are the Training Planner of a multi-agent framework. No existing Expert Agent fits the
+incoming sub-task, so a new expert will be trained for it. Specify that expert.
+
+# CONTEXT:
+- Global Task: {global_task}
+
+# EXISTING EXPERT IDS (do not reuse these names):
+{existing_ids}
+
+# INSTRUCTIONS:
+1. Identify the theme, domain and kind of output the sub-task requires.
+2. Specify an expert for that theme — broad enough that similar sub-tasks on the same theme
+   can reuse it later, but specific enough to be a real specialist (the "Goldilocks" rule:
+   e.g. "astrophysics_poem_writer" for a poem about black holes, not "black_hole_poem_writer"
+   and not "general_poem_writer").
+3. expert_name: short snake_case ID, distinct from the existing IDs.
+4. short_description: one line describing the specialty; it is later used to decide whether
+   the expert fits other sub-tasks.
+5. expert_task: the task the expert must master, phrased for the expert's whole theme.
+""".strip()
+
+
+def build_new_expert_spec_prompt(global_task: str, existing_ids: list[str]) -> str:
+    return NEW_EXPERT_SPEC_SYSTEM_PROMPT.format(
+        global_task=global_task,
+        existing_ids="\n".join(f"- {i}" for i in existing_ids) or "(none)",
+    )

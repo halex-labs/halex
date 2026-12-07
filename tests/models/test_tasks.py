@@ -3,7 +3,7 @@ import xml.etree.ElementTree as ET
 import pytest
 from pydantic import ValidationError
 
-from fasticle.models.tasks import (
+from halex.models.tasks import (
     CasterTask,
     CasterTaskList,
     DispatcherTask,

@@ -1,4 +1,4 @@
-from fasticle.models.step_identifier import STEP_IDENTIFIER
+from halex.models.step_identifier import STEP_IDENTIFIER
 
 
 def test_dispatch_value():

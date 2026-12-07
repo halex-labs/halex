@@ -2,7 +2,7 @@ import logging
 import os
 import time
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from agno.agent import Agent
 from agno.models.base import Model
@@ -10,14 +10,25 @@ from agno.run.agent import RunOutput
 from fasticrl.icrl_learner import ICRLLearner
 from pydantic import BaseModel, ConfigDict, Field
 
-from fasticle.campus.models.expert_config import ExpertConfig
-from fasticle.campus.models.training_task_list import TrainingTaskList
-from fasticle.campus.prompts import (
+from halex.campus.models.expert_config import ExpertConfig
+from halex.campus.models.training_task_list import TrainingTaskList
+from halex.decision.client import DecisionModel
+from halex.decision.reward import (
+    CriteriaRewardAgent,
+    DecisionRewardAgent,
+    RewardRecord,
+)
+from halex.campus.prompts import (
     CAMPUS_AGENT_SYSTEM_PROMPT,
     EXPERT_TASK_DESCRIPTION_PROMPT,
 )
 
 logger = logging.getLogger(__name__)
+
+# "llm":          FastICRL's LLM reward agent (original HALEX baseline)
+# "llm_criteria": LLM reward agent that also sees the generated criteria
+# "decision":     decision model (Jev/Kev) grading against the criteria
+RewardMode = Literal["llm", "llm_criteria", "decision"]
 
 
 class Campus(BaseModel):
@@ -39,6 +50,16 @@ class Campus(BaseModel):
     strategy_model: Model
 
     task_generator_model: Model
+
+    reward_mode: Annotated[RewardMode, Field(default="llm")]
+    decision_model: Annotated[DecisionModel | None, Field(default=None)]
+    # Every attempt graded by the decision reward agent, for analysing the
+    # informativeness of the reward signal.
+    reward_records: Annotated[list[RewardRecord], Field(default_factory=list)]
+
+    def model_post_init(self, __context) -> None:
+        if self.reward_mode == "decision" and self.decision_model is None:
+            raise ValueError("reward_mode='decision' requires a decision_model")
 
     def get_experts(self) -> list[ExpertConfig]:
         experts_by_name: dict[str, ExpertConfig] = {}
@@ -81,12 +102,27 @@ class Campus(BaseModel):
 
         for task in task_list.tasks:
             logger.debug(
-                "Training task: %s | Relevance: %s",
+                "Training task: %s | Relevance: %s | Criteria: %s",
                 task.task,
                 task.relevance_justification,
+                task.evaluation_criteria,
             )
 
         return task_list
+
+    def _install_reward_agent(
+        self, learner: ICRLLearner, task_list: TrainingTaskList
+    ) -> DecisionRewardAgent | None:
+        """Swap FastICRL's default LLM reward agent according to reward_mode.
+        Returns the decision reward agent (to collect its log) if used."""
+        criteria = task_list.criteria_by_task
+        if self.reward_mode == "decision":
+            agent = DecisionRewardAgent(self.decision_model, criteria)
+            learner.reward_agent = agent
+            return agent
+        if self.reward_mode == "llm_criteria":
+            learner.reward_agent = CriteriaRewardAgent(self.reward_model, criteria)
+        return None
 
     def has_expert(self, expert_name: str) -> bool:
         """True if an expert with this (already normalized) name exists on
@@ -153,11 +189,14 @@ class Campus(BaseModel):
             ),
             tasks=task_list.task_prompts,
         )
+        decision_reward = self._install_reward_agent(learner, task_list)
 
         start = time.perf_counter()
         learner.auto_learn()
         learner.update_strategy()
         elapsed = time.perf_counter() - start
+        if decision_reward is not None:
+            self.reward_records.extend(decision_reward.reward_log)
         logger.info(
             "Trained new expert '%s' on %d task(s) in %.1fs",
             expert_name,

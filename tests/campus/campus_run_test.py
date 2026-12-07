@@ -3,8 +3,8 @@ import logging
 
 import pytest
 
-from fasticle.campus.core import Campus
-from fasticle.campus.models.expert_config import ExpertConfig
+from halex.campus.core import Campus
+from halex.campus.models.expert_config import ExpertConfig
 
 LOGGER = logging.getLogger(__name__)
 

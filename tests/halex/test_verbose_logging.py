@@ -2,11 +2,11 @@ import logging
 
 import pytest
 
-from fasticle.log_setup import PACKAGE_LOGGER_NAME, enable_verbose_logging
+from halex.log_setup import PACKAGE_LOGGER_NAME, enable_verbose_logging
 
 
 @pytest.fixture(autouse=True)
-def restore_icle_logger():
+def restore_halex_logger():
     """Undo any handler/level changes a test makes to the package logger."""
     logger = logging.getLogger(PACKAGE_LOGGER_NAME)
     old_level = logger.level
@@ -20,7 +20,7 @@ def restore_icle_logger():
 
 
 def _verbose_handlers(logger: logging.Logger) -> list[logging.Handler]:
-    return [h for h in logger.handlers if getattr(h, "_fasticle_verbose_handler", False)]
+    return [h for h in logger.handlers if getattr(h, "_halex_verbose_handler", False)]
 
 
 def test_attaches_console_and_file_handlers(tmp_path):
@@ -56,19 +56,19 @@ def test_step_messages_reach_log_file(tmp_path):
     log_file = tmp_path / "run.log"
     logger = enable_verbose_logging(str(log_file))
 
-    # Component modules log via child loggers that propagate to "fasticle".
-    logging.getLogger("fasticle.runtime.core").debug("Task [T1] output:\nhello")
+    # Component modules log via child loggers that propagate to "halex".
+    logging.getLogger("halex.runtime.core").debug("Task [T1] output:\nhello")
 
     for handler in logger.handlers:
         handler.flush()
     assert "Task [T1] output" in log_file.read_text(encoding="utf-8")
 
 
-def test_icle_constructor_enables_verbose(tmp_path, mock_model):
-    from fasticle import FastICLE
+def test_halex_constructor_enables_verbose(tmp_path, mock_model):
+    from halex import HALEX
 
     log_file = tmp_path / "pipeline.log"
-    FastICLE(
+    HALEX(
         model=mock_model,
         global_task="Testing.",
         expert_save_dir=str(tmp_path),
@@ -80,10 +80,10 @@ def test_icle_constructor_enables_verbose(tmp_path, mock_model):
     assert len(_verbose_handlers(logging.getLogger(PACKAGE_LOGGER_NAME))) == 2
 
 
-def test_icle_constructor_defaults_to_quiet(tmp_path, mock_model):
-    from fasticle import FastICLE
+def test_halex_constructor_defaults_to_quiet(tmp_path, mock_model):
+    from halex import HALEX
 
-    FastICLE(
+    HALEX(
         model=mock_model,
         global_task="Testing.",
         expert_save_dir=str(tmp_path),
