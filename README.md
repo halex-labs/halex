@@ -1,4 +1,8 @@
-# HALEX
+<p align="center">
+  <img src="https://raw.githubusercontent.com/halex-labs/.github/main/assets/halex_banner.png" alt="HALEX banner: beer-mug mascot next to the HALEX wordmark" width="528">
+</p>
+
+<h1 align="center">HALEX</h1>
 
 <p align="center">
   <a href="https://pypi.org/project/halex/"><img src="https://img.shields.io/pypi/v/halex" alt="PyPI version"></a>
@@ -13,7 +17,7 @@
 
 ---
 
-## How It Works
+## <img src="https://raw.githubusercontent.com/halex-labs/.github/main/assets/mascot/png_768/07_thinking.png" alt="HALEX mascot thinking" width="40" align="center"> How It Works
 
 HALEX decomposes any task into a four-stage pipeline:
 
@@ -84,7 +88,7 @@ pipeline = HALEX(
 
 ---
 
-## Installation
+## <img src="https://raw.githubusercontent.com/halex-labs/.github/main/assets/mascot/png_768/23_package.png" alt="HALEX mascot holding a package" width="40" align="center"> Installation
 
 Requires Python ≥ 3.13 and [uv](https://docs.astral.sh/uv/).
 
@@ -108,7 +112,7 @@ OPENAI_API_KEY=sk-...
 
 ---
 
-## Quick Start
+## <img src="https://raw.githubusercontent.com/halex-labs/.github/main/assets/mascot/png_768/04_wave.png" alt="HALEX mascot waving" width="40" align="center"> Quick Start
 
 ```python
 from agno.models.openai import OpenAIChat
@@ -149,7 +153,7 @@ enable_verbose_logging("halex.log")
 
 ---
 
-## Project Structure
+## <img src="https://raw.githubusercontent.com/halex-labs/.github/main/assets/mascot/png_768/22_clipboard.png" alt="HALEX mascot holding a clipboard" width="40" align="center"> Project Structure
 
 ```text
 src/halex/
@@ -169,7 +173,7 @@ tests/
 
 ---
 
-## Dependencies
+## <img src="https://raw.githubusercontent.com/halex-labs/.github/main/assets/mascot/png_768/21_juggle.png" alt="HALEX mascot juggling" width="40" align="center"> Dependencies
 
 | Package | Role |
 | --- | --- |
@@ -182,7 +186,7 @@ tests/
 
 ---
 
-## Running Tests
+## <img src="https://raw.githubusercontent.com/halex-labs/.github/main/assets/mascot/png_768/11_success.png" alt="HALEX mascot celebrating success" width="40" align="center"> Running Tests
 
 ```bash
 make test          # unit tests only (no API calls)
