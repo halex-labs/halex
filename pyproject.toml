@@ -1,6 +1,6 @@
 [project]
 name = "halex"
-version = "1.0.2"
+version = "0.1.0"
 description = "Multi-agent framework that trains and orchestrates specialized Expert Agents on-demand via In-Context Reinforcement Learning."
 readme = "README.md"
 requires-python = ">=3.13"
