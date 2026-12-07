@@ -34,6 +34,14 @@ from halex.models.tasks import (
 logger = logging.getLogger(__name__)
 
 
+MAX_NEW_EXPERT_NAME_RETRIES = 2
+
+
+def _normalize_expert_name(name: str) -> str:
+    """Same normalization the Campus applies to expert names."""
+    return name.replace(" ", "_").lower()
+
+
 class NewExpertSpec(BaseModel):
     expert_name: Annotated[str, Field(description="snake_case ID of the new expert.")]
     short_description: Annotated[
@@ -201,14 +209,51 @@ class CasterAgent(Agent):
                 "alternatives over them: " + ", ".join(recently_prepared)
             )
 
-    def _specify_new_expert(self, sub_task: str) -> NewExpertSpec:
+    def _specify_new_expert(
+        self, sub_task: str, taken_names: list[str] | None = None
+    ) -> NewExpertSpec:
         existing = [e.name for e in self.campus.get_experts()]
         planner = Agent(
             model=copy.deepcopy(self.model),
             system_message=build_new_expert_spec_prompt(self.global_task, existing),
             output_schema=NewExpertSpec,
         )
-        return NewExpertSpec.model_validate(planner.run(input=sub_task).content)
+        prompt = sub_task
+        if taken_names:
+            prompt += (
+                "\n\nYou previously proposed: "
+                + ", ".join(taken_names)
+                + ". These experts ALREADY EXIST and were judged unfit for this "
+                "sub-task. Propose a NEW expert with a different name that is "
+                "not in the list of existing experts."
+            )
+        return NewExpertSpec.model_validate(planner.run(input=prompt).content)
+
+    def _specify_unique_new_expert(self, sub_task: str) -> NewExpertSpec:
+        """Ask for a new expert spec whose name is not taken yet. The prompt
+        forbids existing names, but the LLM may still return one; it is then
+        asked again, and as a last resort the name gets a numeric suffix."""
+        taken: list[str] = []
+        spec = self._specify_new_expert(sub_task)
+        for _ in range(MAX_NEW_EXPERT_NAME_RETRIES):
+            name = _normalize_expert_name(spec.expert_name)
+            if not self.campus.has_expert(name):
+                return spec.model_copy(update={"expert_name": name})
+            logger.warning(
+                "New expert name '%s' already exists — asking for another.", name
+            )
+            taken.append(name)
+            spec = self._specify_new_expert(sub_task, taken_names=taken)
+
+        base = _normalize_expert_name(spec.expert_name)
+        name, i = base, 2
+        while self.campus.has_expert(name):
+            name, i = f"{base}_{i}", i + 1
+        if name != base:
+            logger.warning(
+                "LLM kept proposing existing expert names — using '%s'.", name
+            )
+        return spec.model_copy(update={"expert_name": name})
 
     def _route_task(self, task: DispatcherTask) -> RoutingDecision:
         experts = self.campus.get_experts()
@@ -235,14 +280,18 @@ class CasterAgent(Agent):
             return decision
 
         # No expert reaches the threshold (or the pool is empty): train one.
-        spec = self._specify_new_expert(task.description)
+        spec = self._specify_unique_new_expert(task.description)
+        existed = self.campus.has_expert(spec.expert_name)
         name = self.campus.train_new_expert(
             expert_name=spec.expert_name,
             expert_task=spec.expert_task,
             description=spec.short_description,
             closest_existing_expert="none",
         )
-        decision.trained_new = name
+        # Only record training that actually happened (the Campus returns an
+        # existing expert unchanged instead of training it).
+        if name == spec.expert_name and not existed:
+            decision.trained_new = name
         decision.assigned = [name]
         return decision
 

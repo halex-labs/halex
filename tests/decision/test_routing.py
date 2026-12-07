@@ -183,3 +183,69 @@ def test_campus_installs_reward_agent_for_mode(mock_model, pool_dir, mode, expec
     else:
         assert isinstance(learner.reward_agent, expected)
         assert learner.reward_agent.criteria_by_task == {"t": ["c"]}
+
+
+def _spec(name: str) -> NewExpertSpec:
+    return NewExpertSpec(
+        expert_name=name, short_description="d", expert_task="Write poems."
+    )
+
+
+def _unfit_caster(mock_model, pool_dir) -> CasterAgent:
+    return CasterAgent(
+        model=mock_model,
+        campus=_campus(mock_model, pool_dir),
+        global_task="Poem writing",
+        decision_model=fake_decision_model(lambda s, q: 0.1),
+        fit_threshold=0.5,
+    )
+
+
+def test_existing_name_from_llm_is_retried_with_feedback(mock_model, pool_dir):
+    caster = _unfit_caster(mock_model, pool_dir)
+    with (
+        patch.object(
+            caster,
+            "_specify_new_expert",
+            side_effect=[_spec("General Poem Writer"), _spec("haiku_writer")],
+        ) as specify,
+        patch.object(Campus, "train_new_expert", return_value="haiku_writer") as train,
+    ):
+        out = caster.run(input=_tasks("Write a haiku."))
+
+    assert specify.call_count == 2
+    assert specify.call_args.kwargs["taken_names"] == ["general_poem_writer"]
+    assert train.call_args.kwargs["expert_name"] == "haiku_writer"
+    assert out.content.task_list[0].agent_ids == ["haiku_writer"]
+    assert caster.routing_decisions[0].trained_new == "haiku_writer"
+
+
+def test_existing_name_falls_back_to_suffix(mock_model, pool_dir):
+    caster = _unfit_caster(mock_model, pool_dir)
+    with (
+        patch.object(
+            caster,
+            "_specify_new_expert",
+            return_value=_spec("general_poem_writer"),
+        ) as specify,
+        patch.object(
+            Campus, "train_new_expert", return_value="general_poem_writer_2"
+        ) as train,
+    ):
+        caster.run(input=_tasks("Write a haiku."))
+
+    assert specify.call_count == 3  # first try + 2 retries
+    assert train.call_args.kwargs["expert_name"] == "general_poem_writer_2"
+    assert caster.routing_decisions[0].trained_new == "general_poem_writer_2"
+
+
+def test_trained_new_not_set_when_campus_reuses(mock_model, pool_dir):
+    caster = _unfit_caster(mock_model, pool_dir)
+    with (
+        patch.object(caster, "_specify_new_expert", return_value=_spec("haiku_writer")),
+        patch.object(Campus, "train_new_expert", return_value="nature_poem_writer"),
+    ):
+        out = caster.run(input=_tasks("Write a haiku."))
+
+    assert out.content.task_list[0].agent_ids == ["nature_poem_writer"]
+    assert caster.routing_decisions[0].trained_new is None
