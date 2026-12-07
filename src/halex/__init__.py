@@ -1,7 +1,7 @@
 import logging
 from collections.abc import Iterator
 from dataclasses import asdict
-from typing import Literal
+from typing import Literal, get_args
 
 # Attached before the submodule imports below so that no record emitted
 # during import can reach Python's last-resort stderr handler.
@@ -12,6 +12,7 @@ from halex.log_setup import enable_verbose_logging
 from halex.runtime.core import Runtime
 from halex.campus.core import Campus, RewardMode
 from halex.decision import DEFAULT_FIT_THRESHOLD, DecisionModel
+from halex.decision.client import DEFAULT_BASE_URL
 from agno.models.base import Model
 from agno.run.workflow import WorkflowRunOutput
 from halex.models.step_identifier import STEP_IDENTIFIER
@@ -24,6 +25,29 @@ from halex.dispatcher.core import DispatcherAgent
 
 
 CasterMode = Literal["llm", "decision"]
+
+
+def _check_decision_model_config(decision_model: DecisionModel) -> None:
+    """Fail at construction, not on the first routing call, if the decision
+    model cannot authenticate. A local Kev server (non-default base URL) may
+    run without a key, so the key is only required for the TypeSafe API."""
+    if not decision_model.base_url:
+        raise ValueError(
+            "Decision model has no base URL. Set TYPESAFE_BASE_URL or pass base_url."
+        )
+    if not decision_model.model:
+        raise ValueError(
+            "Decision model has no model name. Set TYPESAFE_DEFAULT_MODEL or pass model."
+        )
+    if (
+        decision_model.base_url.rstrip("/") == DEFAULT_BASE_URL
+        and not decision_model.api_key
+    ):
+        raise ValueError(
+            "TYPESAFE_API_KEY is not set. The decision caster/reward modes need it "
+            f"to call {DEFAULT_BASE_URL}. Set the environment variable or pass "
+            "decision_model=DecisionModel(api_key=...)."
+        )
 
 
 class HALEX(Workflow):
@@ -59,8 +83,19 @@ class HALEX(Workflow):
         if verbose:
             enable_verbose_logging(log_file)
 
+        if caster not in get_args(CasterMode):
+            raise ValueError(
+                f"Invalid caster mode {caster!r}; expected one of {get_args(CasterMode)}."
+            )
+        if reward not in get_args(RewardMode):
+            raise ValueError(
+                f"Invalid reward mode {reward!r}; expected one of {get_args(RewardMode)}."
+            )
+
         if (caster == "decision" or reward == "decision") and decision_model is None:
             decision_model = DecisionModel()
+        if decision_model is not None:
+            _check_decision_model_config(decision_model)
         self.decision_model = decision_model
 
         self.campus = Campus(

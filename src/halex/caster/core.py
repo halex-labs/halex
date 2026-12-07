@@ -277,6 +277,10 @@ class CasterAgent(Agent):
 
     @wraps(Agent.run)
     def run(self, *args, **kwargs):
+        if kwargs.get("stream"):
+            raise NotImplementedError(
+                "CasterAgent does not support streaming runs yet."
+            )
         task_context = kwargs.get("input")
         if task_context is None and args:
             task_context = args[0]
@@ -312,3 +316,8 @@ class CasterAgent(Agent):
                 logger.info("Cast [%s] -> experts %s", task.task_id, task.agent_ids)
 
         return output
+
+    async def arun(self, *args, **kwargs):
+        raise NotImplementedError(
+            "CasterAgent does not support async runs yet; use run()."
+        )
