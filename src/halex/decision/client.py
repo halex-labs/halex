@@ -10,6 +10,7 @@ answering model version) so that per-decision latency and cost can be
 evaluated (RQ3) without extra instrumentation.
 """
 
+import json
 import logging
 import os
 import threading
@@ -18,6 +19,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
+
+from halex.debug_trace import trace_methods
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +57,7 @@ class NoulQuestion:
         return body
 
 
+@trace_methods
 @dataclass
 class DecisionModel:
     """Client for a System One compatible decision model (Jev or Kev).
@@ -110,6 +114,12 @@ class DecisionModel:
             raise ValueError("questions must not be empty")
 
         body = {"model": self.model, "state": state, "questions": questions}
+        logger.debug(
+            "Decision request [%s] → %s/v1/systemone\n%s",
+            purpose or "-",
+            self.base_url,
+            json.dumps(body, indent=2, ensure_ascii=False, default=str),
+        )
 
         start = time.perf_counter()
         response = self._post_with_retry(body)
@@ -122,6 +132,13 @@ class DecisionModel:
             raise DecisionModelError(
                 f"Malformed System One response: {response.text[:500]}"
             ) from exc
+
+        logger.debug(
+            "Decision response [%s] ← (%.3fs)\n%s",
+            purpose or "-",
+            latency,
+            json.dumps(answers, indent=2, ensure_ascii=False, default=str),
+        )
 
         usage = data.get("usage") or {}
         call = DecisionCall(
@@ -172,11 +189,19 @@ class DecisionModel:
             try:
                 response = self._client.post("/v1/systemone", json=body)
             except httpx.TransportError as exc:
+                logger.debug(
+                    "Decision request attempt %d/%d failed: %r",
+                    attempt + 1, self.max_retries + 1, exc,
+                )
                 if attempt == self.max_retries:
                     raise DecisionModelError(f"Decision model unreachable: {exc}") from exc
                 time.sleep(min(2**attempt * 0.5, 8.0))
                 continue
 
+            logger.debug(
+                "Decision request attempt %d/%d -> HTTP %d",
+                attempt + 1, self.max_retries + 1, response.status_code,
+            )
             if response.status_code in _RETRY_STATUS and attempt < self.max_retries:
                 retry_after = response.headers.get("retry-after")
                 try:

@@ -145,3 +145,14 @@ class TestToAgent:
         general = ExpertConfig.from_yaml(GENERAL_POEM_WRITER).to_agent()
         nature = ExpertConfig.from_yaml(NATURE_POEM_WRITER).to_agent()
         assert general.name != nature.name
+
+
+class TestToYaml:
+    def test_creates_missing_save_dir(self, tmp_path):
+        config = ExpertConfig.from_yaml(GENERAL_POEM_WRITER)
+        target = tmp_path / "not" / "yet" / "there" / "poem_writer"
+
+        written = config.to_yaml(str(target))
+
+        assert written == str(target) + YAML_SUFFIX
+        assert ExpertConfig.from_yaml(written).name == config.name

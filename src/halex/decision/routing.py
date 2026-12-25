@@ -9,9 +9,11 @@ a parameter to be chosen after measuring calibration.
 """
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import Protocol
 
-from halex.campus.models.expert_config import ExpertConfig
+from halex.debug_trace import traced
 from halex.decision.client import DecisionModel, NoulQuestion
 
 logger = logging.getLogger(__name__)
@@ -30,7 +32,18 @@ class RoutingDecision:
     trained_new: str | None = None
 
 
-def fit_question(expert: ExpertConfig) -> NoulQuestion:
+class RoutableExpert(Protocol):
+    """What routing needs from an expert: trained (``ExpertConfig``) or only
+    queued for training."""
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def description(self) -> str: ...
+
+
+def fit_question(expert: RoutableExpert) -> NoulQuestion:
     return NoulQuestion(
         instructions=(
             f"Is the expert '{expert.name}' a suitable specialist to handle "
@@ -47,11 +60,12 @@ def fit_question(expert: ExpertConfig) -> NoulQuestion:
     )
 
 
+@traced
 def score_experts(
     decision_model: DecisionModel,
     global_task: str,
     sub_task: str,
-    experts: list[ExpertConfig],
+    experts: Sequence[RoutableExpert],
 ) -> dict[str, float]:
     """P(expert fits sub_task) for every expert, in one decision call."""
     if not experts:
@@ -63,6 +77,7 @@ def score_experts(
     )
 
 
+@traced
 def select_experts(
     probabilities: dict[str, float],
     fit_threshold: float,

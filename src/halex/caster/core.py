@@ -2,6 +2,7 @@ import copy
 import logging
 import os
 import time
+from dataclasses import dataclass
 from functools import wraps
 from typing import Annotated
 
@@ -10,12 +11,13 @@ from agno.models.base import Model
 from agno.run.agent import RunOutput
 from pydantic import BaseModel, Field
 
-from halex.campus.core import Campus
+from halex.campus.core import Campus, ExpertTrainingRequest
 from halex.caster.prompts import (
     build_casting_prompt,
     build_new_expert_spec_prompt,
     build_training_prompt,
 )
+from halex.debug_trace import trace_methods
 from halex.decision.client import DecisionModel
 from halex.decision.routing import (
     DEFAULT_FIT_THRESHOLD,
@@ -52,6 +54,18 @@ class NewExpertSpec(BaseModel):
     ]
 
 
+@dataclass(frozen=True)
+class PendingExpert:
+    """An expert queued for training during decision routing. It is scored
+    like a trained expert (by name and description), so a later sub-task can
+    reuse it instead of queuing a near-duplicate."""
+
+    name: str
+    description: str
+    expert_task: str
+
+
+@trace_methods
 class CasterAgent(Agent):
 
     campus: Campus
@@ -109,10 +123,13 @@ class CasterAgent(Agent):
         actually execute here, unlike in the schema-constrained assignment
         pass where the model can only emit the CasterTaskList JSON.
 
+        The tool only queues training requests; all queued experts are
+        trained in parallel once the agent is done.
+
         Returns the normalized names of the experts prepared for this request
         (freshly trained or confirmed to already exist)."""
 
-        prepared: list[str] = []
+        requests: list[ExpertTrainingRequest] = []
 
         def train_new_expert(
             expert_task: str,
@@ -137,21 +154,30 @@ class CasterAgent(Agent):
                 expert_name,
                 closest_existing_expert,
             )
-            name = self.campus.train_new_expert(
-                expert_name=expert_name,
-                expert_task=expert_task,
-                description=short_description,
-                closest_existing_expert=closest_existing_expert,
-            )
-            prepared.append(name)
-
-            requested = expert_name.replace(" ", "_").lower()
-            if name != requested:
-                return (
-                    f"Reusing existing expert '{name}' instead of training "
-                    f"'{requested}'. Assign '{name}'."
+            requested = _normalize_expert_name(expert_name)
+            closest = _normalize_expert_name(closest_existing_expert)
+            if closest != "none" and self.campus.has_expert(closest):
+                reused = closest
+            elif self.campus.has_expert(requested):
+                reused = requested
+            else:
+                reused = None
+            requests.append(
+                ExpertTrainingRequest(
+                    expert_name=expert_name,
+                    expert_task=expert_task,
+                    description=short_description,
+                    closest_existing_expert=closest_existing_expert,
                 )
-            return f"Expert '{name}' is available."
+            )
+            if reused is not None and reused != requested:
+                return (
+                    f"Reusing existing expert '{reused}' instead of training "
+                    f"'{requested}'. Assign '{reused}'."
+                )
+            if reused is not None:
+                return f"Expert '{reused}' is available."
+            return f"Expert '{requested}' is queued for training and will be available."
 
         trainer = Agent(
             model=copy.deepcopy(self.model),
@@ -167,6 +193,12 @@ class CasterAgent(Agent):
         )
         trainer.run(input=task_context)
 
+        # Reuse checks repeat in the Campus, so already-existing experts
+        # return immediately; the rest train in parallel.
+        prepared: list[str] = []
+        for name in self.campus.train_new_experts(requests):
+            if name not in prepared:
+                prepared.append(name)
         return prepared
 
     def _ensure_assigned_experts_exist(self, task_list: CasterTaskList) -> None:
@@ -174,24 +206,29 @@ class CasterAgent(Agent):
         trained, train it on demand so the Runtime never fails to load its
         config. Keeps a full benchmark run from aborting on a single stray id."""
         save_dir = self.campus.expert_save_dir
-        trained: set[str] = set()
+        checked: set[str] = set()
+        requests: list[ExpertTrainingRequest] = []
 
         for task in task_list.task_list:
             for agent_id in task.agent_ids:
-                if agent_id in trained:
+                if agent_id in checked:
                     continue
-                path = os.path.join(save_dir, agent_id + ".yaml")
+                checked.add(agent_id)
+                path: str = os.path.join(save_dir, agent_id + ".yaml")
                 if not os.path.exists(path):
                     logger.warning(
                         f"Assigned expert '{agent_id}' was not trained; "
                         f"training it now as a fallback."
                     )
-                    self.campus.train_new_expert(
-                        expert_name=agent_id,
-                        expert_task=task.description,
-                        description=f"Fallback expert for: {task.description[:120]}",
+                    requests.append(
+                        ExpertTrainingRequest(
+                            expert_name=agent_id,
+                            expert_task=task.description,
+                            description=f"Fallback expert for: {task.description[:120]}",
+                        )
                     )
-                trained.add(agent_id)
+
+        self.campus.train_new_experts(requests)
 
     def update_system_message(self, recently_prepared: list[str] | None = None):
         self.system_message = build_casting_prompt(
@@ -210,9 +247,13 @@ class CasterAgent(Agent):
             )
 
     def _specify_new_expert(
-        self, sub_task: str, taken_names: list[str] | None = None
+        self,
+        sub_task: str,
+        taken_names: list[str] | None = None,
+        pending_names: list[str] | None = None,
     ) -> NewExpertSpec:
         existing = [e.name for e in self.campus.get_experts()]
+        existing += [n for n in pending_names or [] if n not in existing]
         planner = Agent(
             model=copy.deepcopy(self.model),
             system_message=build_new_expert_spec_prompt(self.global_task, existing),
@@ -229,25 +270,38 @@ class CasterAgent(Agent):
             )
         return NewExpertSpec.model_validate(planner.run(input=prompt).content)
 
-    def _specify_unique_new_expert(self, sub_task: str) -> NewExpertSpec:
-        """Ask for a new expert spec whose name is not taken yet. The prompt
-        forbids existing names, but the LLM may still return one; it is then
+    def _specify_unique_new_expert(
+        self, sub_task: str, pending_names: list[str] | None = None
+    ) -> NewExpertSpec:
+        """Ask for a new expert spec whose name is not taken yet (by an
+        existing expert or one already queued for training). The prompt
+        forbids taken names, but the LLM may still return one; it is then
         asked again, and as a last resort the name gets a numeric suffix."""
+        pending = list(pending_names or [])
+
+        def is_taken(name: str) -> bool:
+            return name in pending or self.campus.has_expert(name)
+
+        def specify(taken_names: list[str] | None = None) -> NewExpertSpec:
+            return self._specify_new_expert(
+                sub_task, taken_names=taken_names, pending_names=pending
+            )
+
         taken: list[str] = []
-        spec = self._specify_new_expert(sub_task)
+        spec = specify()
         for _ in range(MAX_NEW_EXPERT_NAME_RETRIES):
             name = _normalize_expert_name(spec.expert_name)
-            if not self.campus.has_expert(name):
+            if not is_taken(name):
                 return spec.model_copy(update={"expert_name": name})
             logger.warning(
                 "New expert name '%s' already exists — asking for another.", name
             )
             taken.append(name)
-            spec = self._specify_new_expert(sub_task, taken_names=taken)
+            spec = specify(taken_names=taken)
 
         base = _normalize_expert_name(spec.expert_name)
         name, i = base, 2
-        while self.campus.has_expert(name):
+        while is_taken(name):
             name, i = f"{base}_{i}", i + 1
         if name != base:
             logger.warning(
@@ -255,8 +309,14 @@ class CasterAgent(Agent):
             )
         return spec.model_copy(update={"expert_name": name})
 
-    def _route_task(self, task: DispatcherTask) -> RoutingDecision:
-        experts = self.campus.get_experts()
+    def _route_task(
+        self, task: DispatcherTask, pending: dict[str, PendingExpert]
+    ) -> RoutingDecision:
+        """Route one sub-task against the trained experts plus those already
+        queued for training in this run. If none fits, a new expert is
+        specified and added to ``pending``; training happens later, in
+        parallel, in ``_run_decision_routing``."""
+        experts = [*self.campus.get_experts(), *pending.values()]
         start = time.perf_counter()
         probabilities = score_experts(
             self.decision_model, self.global_task, task.description, experts
@@ -279,26 +339,59 @@ class CasterAgent(Agent):
         if assigned:
             return decision
 
-        # No expert reaches the threshold (or the pool is empty): train one.
-        spec = self._specify_unique_new_expert(task.description)
-        existed = self.campus.has_expert(spec.expert_name)
-        name = self.campus.train_new_expert(
-            expert_name=spec.expert_name,
-            expert_task=spec.expert_task,
-            description=spec.short_description,
-            closest_existing_expert="none",
+        # No expert reaches the threshold (or the pool is empty): queue one.
+        spec = self._specify_unique_new_expert(
+            task.description, pending_names=list(pending)
         )
-        # Only record training that actually happened (the Campus returns an
-        # existing expert unchanged instead of training it).
-        if name == spec.expert_name and not existed:
-            decision.trained_new = name
-        decision.assigned = [name]
+        pending[spec.expert_name] = PendingExpert(
+            name=spec.expert_name,
+            description=spec.short_description,
+            expert_task=spec.expert_task,
+        )
+        logger.info(
+            "Routing [%s]: no expert fits — queued new expert '%s' for training",
+            task.task_id,
+            spec.expert_name,
+        )
+        decision.trained_new = spec.expert_name
+        decision.assigned = [spec.expert_name]
         return decision
+
+    def _train_pending_experts(
+        self, pending: dict[str, PendingExpert], decisions: list[RoutingDecision]
+    ) -> None:
+        """Train every queued expert in parallel, then point the decisions at
+        the names the Campus returned (it may reuse an existing expert
+        instead of training)."""
+        queued = list(pending.values())
+        existed = {p.name for p in queued if self.campus.has_expert(p.name)}
+        names = self.campus.train_new_experts(
+            [
+                ExpertTrainingRequest(
+                    expert_name=p.name,
+                    expert_task=p.expert_task,
+                    description=p.description,
+                    closest_existing_expert="none",
+                )
+                for p in queued
+            ]
+        )
+        resolved = {p.name: name for p, name in zip(queued, names)}
+
+        for decision in decisions:
+            decision.assigned = list(
+                dict.fromkeys(resolved.get(n, n) for n in decision.assigned)
+            )
+            # Only record training that actually happened.
+            new = decision.trained_new
+            if new is not None and (resolved.get(new) != new or new in existed):
+                decision.trained_new = None
 
     def _run_decision_routing(self, task_context) -> RunOutput:
         """Decision-model Caster: route every sub-task deterministically. Sub-
-        tasks are routed in order, so an expert trained for one sub-task is
-        already a candidate for the following ones."""
+        tasks are routed in order, and experts queued for one sub-task are
+        already candidates for the following ones. All queued experts are
+        then trained in parallel before the assignment is returned."""
         if isinstance(task_context, str):
             task_context = DispatcherTaskList.model_validate_json(task_context)
         if not isinstance(task_context, DispatcherTaskList):
@@ -308,10 +401,15 @@ class CasterAgent(Agent):
             )
 
         self.routing_decisions = []
-        cast_tasks: list[CasterTask] = []
+        pending: dict[str, PendingExpert] = {}
         for task in task_context.task_list:
-            decision = self._route_task(task)
-            self.routing_decisions.append(decision)
+            self.routing_decisions.append(self._route_task(task, pending))
+
+        if pending:
+            self._train_pending_experts(pending, self.routing_decisions)
+
+        cast_tasks: list[CasterTask] = []
+        for task, decision in zip(task_context.task_list, self.routing_decisions):
             cast_tasks.append(
                 CasterTask(**task.model_dump(), agent_ids=decision.assigned)
             )

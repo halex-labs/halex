@@ -1,6 +1,10 @@
+import copy
 import logging
 import os
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -8,10 +12,11 @@ from agno.agent import Agent
 from agno.models.base import Model
 from agno.run.agent import RunOutput
 from fasticrl.icrl_learner import ICRLLearner
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from halex.campus.models.expert_config import ExpertConfig
 from halex.campus.models.training_task_list import TrainingTaskList
+from halex.debug_trace import trace_methods
 from halex.decision.client import DecisionModel
 from halex.decision.reward import (
     CriteriaRewardAgent,
@@ -31,6 +36,17 @@ logger = logging.getLogger(__name__)
 RewardMode = Literal["llm", "llm_criteria", "decision"]
 
 
+@dataclass(frozen=True)
+class ExpertTrainingRequest:
+    """Arguments of one ``Campus.train_new_expert`` call, for batch training."""
+
+    expert_name: str
+    expert_task: str
+    description: str
+    closest_existing_expert: str = ""
+
+
+@trace_methods
 class Campus(BaseModel):
 
     model_config: ConfigDict = ConfigDict(arbitrary_types_allowed=True)
@@ -56,6 +72,13 @@ class Campus(BaseModel):
     # Every attempt graded by the decision reward agent, for analysing the
     # informativeness of the reward signal.
     reward_records: Annotated[list[RewardRecord], Field(default_factory=list)]
+    # Upper bound on experts trained at the same time by train_new_experts
+    # (None = all requested experts at once). Lower it to stay within the
+    # provider's rate limits.
+    max_parallel_training: Annotated[int | None, Field(default=None, ge=1)]
+
+    # Guards the shared lists above while experts train in parallel.
+    _lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
 
     def model_post_init(self, __context) -> None:
         if self.reward_mode == "decision" and self.decision_model is None:
@@ -84,7 +107,7 @@ class Campus(BaseModel):
 
     def __generate_synth_learning_tasks(self, expert_task):
         campus_director = Agent(
-            model=self.task_generator_model,
+            model=copy.deepcopy(self.task_generator_model),
             output_schema=TrainingTaskList,
             system_message=CAMPUS_AGENT_SYSTEM_PROMPT,
         )
@@ -121,7 +144,9 @@ class Campus(BaseModel):
             learner.reward_agent = agent
             return agent
         if self.reward_mode == "llm_criteria":
-            learner.reward_agent = CriteriaRewardAgent(self.reward_model, criteria)
+            learner.reward_agent = CriteriaRewardAgent(
+                copy.deepcopy(self.reward_model), criteria
+            )
         return None
 
     def has_expert(self, expert_name: str) -> bool:
@@ -180,10 +205,12 @@ class Campus(BaseModel):
         logger.info("Training new expert: %s", expert_name)
         task_list: TrainingTaskList = self.__generate_synth_learning_tasks(expert_task)
 
+        # Each training gets its own model instances: agno mutates model state
+        # during a run, and several experts may be training at once.
         learner = ICRLLearner(
-            learner_model=self.learner_model,
-            reward_model=self.reward_model,
-            strategy_model=self.strategy_model,
+            learner_model=copy.deepcopy(self.learner_model),
+            reward_model=copy.deepcopy(self.reward_model),
+            strategy_model=copy.deepcopy(self.strategy_model),
             task_description=EXPERT_TASK_DESCRIPTION_PROMPT.format(
                 global_task=self.global_task, expert_task=expert_task
             ),
@@ -196,7 +223,8 @@ class Campus(BaseModel):
         learner.update_strategy()
         elapsed = time.perf_counter() - start
         if decision_reward is not None:
-            self.reward_records.extend(decision_reward.reward_log)
+            with self._lock:
+                self.reward_records.extend(decision_reward.reward_log)
         logger.info(
             "Trained new expert '%s' on %d task(s) in %.1fs",
             expert_name,
@@ -213,10 +241,63 @@ class Campus(BaseModel):
             save_path = agent_config.to_yaml(self.expert_save_dir + f"/{expert_name}")
             logger.info("Expert '%s' saved to %s", expert_name, save_path)
         else:
-            self.in_memory_experts.append(agent_config)
+            with self._lock:
+                self.in_memory_experts.append(agent_config)
             logger.info(
                 "Auto-save disabled, expert '%s' is kept in memory only",
                 expert_name,
             )
 
         return expert_name
+
+    def train_new_experts(self, requests: list[ExpertTrainingRequest]) -> list[str]:
+        """Train several experts in parallel (at most ``max_parallel_training``
+        at a time). Requests that normalize to the same expert name are
+        trained once. Returns the assignable expert name for each request, in
+        order — as ``train_new_expert`` would for each one.
+
+        If a training fails, the others still finish (and are saved) before
+        the first error is raised."""
+        unique: dict[str, ExpertTrainingRequest] = {}
+        for request in requests:
+            unique.setdefault(
+                request.expert_name.replace(" ", "_").lower(), request
+            )
+        if not unique:
+            return []
+
+        def train(request: ExpertTrainingRequest) -> str:
+            try:
+                return self.train_new_expert(
+                    expert_name=request.expert_name,
+                    expert_task=request.expert_task,
+                    description=request.description,
+                    closest_existing_expert=request.closest_existing_expert,
+                )
+            except Exception:
+                # Log right away: the pool only re-raises once every other
+                # training has finished, which can take a long time.
+                logger.exception("Training expert '%s' failed", request.expert_name)
+                raise
+
+        if len(unique) == 1:
+            names = {key: train(request) for key, request in unique.items()}
+        else:
+            workers = min(len(unique), self.max_parallel_training or len(unique))
+            logger.info(
+                "Training %d expert(s) in parallel (max %d at once): %s",
+                len(unique),
+                workers,
+                list(unique),
+            )
+            with ThreadPoolExecutor(
+                max_workers=workers, thread_name_prefix="campus-train"
+            ) as pool:
+                futures = {key: pool.submit(train, r) for key, r in unique.items()}
+            # The pool has waited for every training; surface the first error.
+            names = {key: future.result() for key, future in futures.items()}
+
+        return [
+            names[request.expert_name.replace(" ", "_").lower()]
+            for request in requests
+        ]

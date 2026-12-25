@@ -26,6 +26,9 @@ class ExpertConfig(AgentSaveState):
         if not path.endswith(YAML_SUFFIX):
             path += YAML_SUFFIX
 
+        # The save dir may not exist yet (e.g. first run with a fresh dir);
+        # failing here would discard a fully trained expert.
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
         with open(path, "w") as outfile:
             yaml.dump(self.model_dump(mode="json"), outfile, default_flow_style=False)
 

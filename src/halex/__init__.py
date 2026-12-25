@@ -9,6 +9,7 @@ logging.getLogger(__name__).addHandler(logging.NullHandler())
 
 from halex.assembler.core import Assembler
 from halex.log_setup import enable_verbose_logging
+from halex.debug_trace import install_llm_request_logging, trace_methods
 from halex.runtime.core import Runtime
 from halex.campus.core import Campus, RewardMode
 from halex.decision import DEFAULT_FIT_THRESHOLD, DecisionModel
@@ -25,6 +26,11 @@ from halex.dispatcher.core import DispatcherAgent
 
 
 CasterMode = Literal["llm", "decision"]
+
+# Logs every LLM request/response at DEBUG on "halex.llm"; a no-op (one level
+# check) otherwise. Installed here so it also works when DEBUG is enabled
+# through the logging config instead of verbose=True.
+install_llm_request_logging()
 
 
 def _check_decision_model_config(decision_model: DecisionModel) -> None:
@@ -50,6 +56,7 @@ def _check_decision_model_config(decision_model: DecisionModel) -> None:
         )
 
 
+@trace_methods
 class HALEX(Workflow):
 
     def __init__(
@@ -64,6 +71,7 @@ class HALEX(Workflow):
         reward: RewardMode = "llm",
         decision_model: DecisionModel | None = None,
         fit_threshold: float = DEFAULT_FIT_THRESHOLD,
+        max_parallel_training: int | None = None,
         **kwargs,
     ):
         """
@@ -77,6 +85,9 @@ class HALEX(Workflow):
                 environment variables if a decision mode is used without one.
             fit_threshold: Minimum P(fit) for the decision Caster to reuse an
                 expert; below it for every expert, a new one is trained.
+            max_parallel_training: How many missing experts may train at the
+                same time (None = all of them). Lower it if the model
+                provider rate-limits you.
         """
         super().__init__(**kwargs)
 
@@ -107,6 +118,7 @@ class HALEX(Workflow):
             task_generator_model=model,
             reward_mode=reward,
             decision_model=decision_model,
+            max_parallel_training=max_parallel_training,
         )
 
         self.caster_agent: CasterAgent = CasterAgent(

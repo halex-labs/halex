@@ -8,6 +8,8 @@ from halex.models.tasks import RuntimeTaskList
 from agno.agent import Agent
 import logging
 
+from halex.debug_trace import trace_methods
+
 ASSEMBLER_INPUT_PROMPT = """
 <user_input>
 {user_input}
@@ -30,6 +32,7 @@ class AssemblerAgent(Agent):
         self.system_message = ASSEMBLER_AGENT_PROMPT
 
 
+@trace_methods
 class Assembler:
 
     assembler_agent: AssemblerAgent

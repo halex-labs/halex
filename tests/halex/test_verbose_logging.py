@@ -90,3 +90,77 @@ def test_halex_constructor_defaults_to_quiet(tmp_path, mock_model):
     )
 
     assert not _verbose_handlers(logging.getLogger(PACKAGE_LOGGER_NAME))
+
+
+def test_trace_methods_logs_enter_exit_and_errors(caplog):
+    from halex.debug_trace import trace_methods
+
+    @trace_methods
+    class Worker:
+        def add(self, a, b):
+            return a + b
+
+        def fail(self):
+            raise ValueError("boom")
+
+    logging.getLogger(PACKAGE_LOGGER_NAME).setLevel(logging.DEBUG)
+    with caplog.at_level(logging.DEBUG, logger="halex.trace"):
+        assert Worker().add(1, b=2) == 3
+        with pytest.raises(ValueError):
+            Worker().fail()
+
+    text = caplog.text
+    assert "→" in text and "Worker.add(1, b=2)" in text
+    assert "← " in text and "-> 3" in text
+    assert "Worker.fail raised ValueError: boom" in text
+
+
+def test_trace_is_silent_without_debug(caplog):
+    from halex.debug_trace import traced
+
+    @traced
+    def f():
+        return 1
+
+    logging.getLogger(PACKAGE_LOGGER_NAME).setLevel(logging.INFO)
+    with caplog.at_level(logging.INFO, logger="halex"):
+        assert f() == 1
+    assert "halex.trace" not in caplog.text
+
+
+def test_llm_requests_and_responses_are_logged(caplog, mock_model, monkeypatch):
+    from agno.agent import Agent
+    from agno.models.response import ModelResponse
+
+    from halex.debug_trace import install_llm_request_logging
+
+    install_llm_request_logging()
+    monkeypatch.setattr(
+        type(mock_model),
+        "invoke",
+        lambda self, **kw: ModelResponse(role="assistant", content="the answer"),
+    )
+
+    logging.getLogger(PACKAGE_LOGGER_NAME).setLevel(logging.DEBUG)
+    with caplog.at_level(logging.DEBUG, logger="halex.llm"):
+        Agent(model=mock_model, system_message="be brief").run("the question")
+
+    text = caplog.text
+    assert "LLM request" in text
+    assert "be brief" in text and "the question" in text
+    assert "the answer" in text
+
+
+def test_stall_watchdog_dumps_thread_stacks(tmp_path):
+    import time
+
+    log_file = tmp_path / "run.log"
+    logger = enable_verbose_logging(str(log_file), stall_dump_s=0.2)
+    logging.getLogger("halex.x").info("start")
+    time.sleep(0.6)
+
+    for handler in logger.handlers:
+        handler.flush()
+    text = log_file.read_text(encoding="utf-8")
+    assert "possible deadlock" in text
+    assert "--- Thread MainThread ---" in text

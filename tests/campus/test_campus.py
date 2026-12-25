@@ -218,3 +218,90 @@ class TestCampusReusesNamedExpert:
         assert (tmp_path / "cyberpunk_poem_writer.yaml").is_file()
 
 
+
+
+class TestCampusParallelTraining:
+    """train_new_experts trains missing experts concurrently instead of one
+    after another, which dominated the first-run latency."""
+
+    @staticmethod
+    def _requests(*names):
+        from halex.campus.core import ExpertTrainingRequest
+
+        return [
+            ExpertTrainingRequest(expert_name=n, expert_task="t", description="d")
+            for n in names
+        ]
+
+    def test_trainings_run_concurrently(self, campus):
+        import threading
+
+        # Every training waits until all three are running at once; trained
+        # sequentially, the barrier would time out.
+        barrier = threading.Barrier(3, timeout=5)
+
+        def fake_train(self, expert_name, **kwargs):
+            barrier.wait()
+            return expert_name
+
+        with patch.object(Campus, "train_new_expert", fake_train):
+            names = campus.train_new_experts(self._requests("a", "b", "c"))
+
+        assert names == ["a", "b", "c"]
+
+    def test_max_parallel_training_caps_concurrency(self, mock_model, tmp_path):
+        import threading
+        import time
+
+        campus = Campus(
+            global_task="Write poems.",
+            expert_save_dir=str(tmp_path),
+            learner_model=mock_model,
+            reward_model=mock_model,
+            strategy_model=mock_model,
+            task_generator_model=mock_model,
+            max_parallel_training=2,
+        )
+        lock, running, peak = threading.Lock(), [0], [0]
+
+        def fake_train(self, expert_name, **kwargs):
+            with lock:
+                running[0] += 1
+                peak[0] = max(peak[0], running[0])
+            time.sleep(0.05)
+            with lock:
+                running[0] -= 1
+            return expert_name
+
+        with patch.object(Campus, "train_new_expert", fake_train):
+            campus.train_new_experts(self._requests("a", "b", "c", "d"))
+
+        assert peak[0] == 2
+
+    def test_duplicate_names_are_trained_once(self, campus):
+        with patch.object(Campus, "train_new_expert", return_value="x") as train:
+            names = campus.train_new_experts(self._requests("X", "x"))
+
+        train.assert_called_once()
+        assert names == ["x", "x"]
+
+    def test_empty_request_list(self, campus):
+        assert campus.train_new_experts([]) == []
+
+    def test_failure_raises_after_other_trainings_finish(self, campus):
+        import time
+
+        finished = []
+
+        def fake_train(self, expert_name, **kwargs):
+            if expert_name == "bad":
+                raise RuntimeError("boom")
+            time.sleep(0.05)
+            finished.append(expert_name)
+            return expert_name
+
+        with patch.object(Campus, "train_new_expert", fake_train):
+            with pytest.raises(RuntimeError, match="boom"):
+                campus.train_new_experts(self._requests("bad", "good"))
+
+        assert finished == ["good"]

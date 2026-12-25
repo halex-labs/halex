@@ -131,7 +131,7 @@ result = pipeline.run("Write three poems: one about black holes, one about the d
 print(result.content)
 ```
 
-On the first run the Caster will train any missing experts before executing. On subsequent runs, saved experts are reused immediately.
+On the first run the Caster will train any missing experts before executing. Missing experts are trained in parallel; pass `max_parallel_training=N` to `HALEX(...)` to cap how many train at once (e.g. to stay within rate limits). On subsequent runs, saved experts are reused immediately.
 
 ### Verbose Mode
 

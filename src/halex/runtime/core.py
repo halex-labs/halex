@@ -12,6 +12,7 @@ from dotenv import load_dotenv
 from pydantic import BaseModel
 
 from halex.campus.models.expert_config import ExpertConfig
+from halex.debug_trace import trace_methods
 from halex.models.tasks import CasterTask, CasterTaskList, RuntimeTask, RuntimeTaskList
 from halex.runtime.prompts import (
     DEPENDENCY_CONTEXT_PREAMBLE,
@@ -23,6 +24,7 @@ load_dotenv()
 logger = logging.getLogger(__name__)
 
 
+@trace_methods
 class Runtime(BaseModel):
 
     expert_save_dir: str
@@ -72,7 +74,7 @@ class Runtime(BaseModel):
                 [t.task_id for t in batch],
             )
 
-            with ThreadPoolExecutor() as pool:
+            with ThreadPoolExecutor(thread_name_prefix="runtime-task") as pool:
                 futures = [
                     (
                         task,

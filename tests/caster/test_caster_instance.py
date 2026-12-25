@@ -72,6 +72,50 @@ def test_train_tool_delegates_to_campus_and_collects_names(mock_model, campus):
     assert prepared == ["new_expert"]
 
 
+def test_train_tool_queues_and_trains_all_requests_in_one_batch(mock_model, campus):
+    """Tool calls only queue; the queued experts train together (in
+    parallel) after the trainer agent finishes."""
+    caster = CasterAgent(model=mock_model, global_task="Write poems.", campus=campus)
+    replies = []
+
+    with (
+        patch("halex.caster.core.Agent") as MockAgent,
+        patch.object(
+            Campus,
+            "train_new_experts",
+            side_effect=lambda reqs: [r.expert_name.lower() for r in reqs],
+        ) as mock_batch,
+        patch.object(Campus, "train_new_expert") as mock_single,
+    ):
+
+        def invoke_tool(*args, **kwargs):
+            tool = MockAgent.call_args.kwargs["tools"][0]
+            for name, closest in [
+                ("space_poet", "none"),
+                ("autumn_poet", "none"),
+                ("nature_poem_specialist", "nature_poem_writer"),
+            ]:
+                replies.append(
+                    tool(
+                        expert_task="t",
+                        expert_name=name,
+                        short_description="d",
+                        closest_existing_expert=closest,
+                    )
+                )
+            # Nothing trains while the agent is still running.
+            mock_batch.assert_not_called()
+
+        MockAgent.return_value.run.side_effect = invoke_tool
+        caster._train_missing_experts("some task context")
+
+    mock_single.assert_not_called()
+    mock_batch.assert_called_once()
+    assert len(mock_batch.call_args.args[0]) == 3
+    assert "queued for training" in replies[0]
+    assert "Reusing existing expert 'nature_poem_writer'" in replies[2]
+
+
 def test_default_multi_expert_mode_false(mock_model, campus):
     caster = CasterAgent(model=mock_model, global_task="Write poems.", campus=campus)
     assert caster.multi_expert_mode is False

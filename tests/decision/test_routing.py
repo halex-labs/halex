@@ -249,3 +249,76 @@ def test_trained_new_not_set_when_campus_reuses(mock_model, pool_dir):
 
     assert out.content.task_list[0].agent_ids == ["nature_poem_writer"]
     assert caster.routing_decisions[0].trained_new is None
+
+
+def test_unfit_subtasks_train_their_experts_in_parallel(mock_model, pool_dir):
+    caster = _unfit_caster(mock_model, pool_dir)
+    with (
+        patch.object(
+            caster,
+            "_specify_new_expert",
+            side_effect=[_spec("black_hole_poet"), _spec("autumn_poet")],
+        ),
+        patch.object(
+            Campus, "train_new_experts", side_effect=lambda reqs: [r.expert_name for r in reqs]
+        ) as train_batch,
+    ):
+        out = caster.run(input=_tasks("Black hole poem.", "Autumn poem."))
+
+    # One batch with both experts, not two sequential trainings.
+    train_batch.assert_called_once()
+    assert [r.expert_name for r in train_batch.call_args.args[0]] == [
+        "black_hole_poet",
+        "autumn_poet",
+    ]
+    assert [t.agent_ids for t in out.content.task_list] == [
+        ["black_hole_poet"],
+        ["autumn_poet"],
+    ]
+    assert [d.trained_new for d in caster.routing_decisions] == [
+        "black_hole_poet",
+        "autumn_poet",
+    ]
+
+
+def test_queued_expert_is_reused_by_later_subtask(mock_model, pool_dir):
+    """An expert queued for T1 is a routing candidate for T2, as a trained
+    one was when training happened inline."""
+
+    def p_yes(state, q):
+        return 0.9 if "'space_poet'" in q["instructions"] else 0.1
+
+    caster = CasterAgent(
+        model=mock_model,
+        campus=_campus(mock_model, pool_dir),
+        global_task="Poem writing",
+        decision_model=fake_decision_model(p_yes),
+        fit_threshold=0.5,
+    )
+    with (
+        patch.object(caster, "_specify_new_expert", return_value=_spec("space_poet")) as specify,
+        patch.object(Campus, "train_new_expert", return_value="space_poet") as train,
+    ):
+        out = caster.run(input=_tasks("Black hole poem.", "Pulsar poem."))
+
+    specify.assert_called_once()
+    train.assert_called_once()
+    assert [t.agent_ids for t in out.content.task_list] == [["space_poet"], ["space_poet"]]
+    assert [d.trained_new for d in caster.routing_decisions] == ["space_poet", None]
+
+
+def test_queued_names_are_taken_for_later_specs(mock_model, pool_dir):
+    caster = _unfit_caster(mock_model, pool_dir)
+    with (
+        patch.object(
+            caster,
+            "_specify_new_expert",
+            side_effect=[_spec("poet"), _spec("poet"), _spec("autumn_poet")],
+        ) as specify,
+        patch.object(Campus, "train_new_expert", side_effect=lambda **kw: kw["expert_name"]),
+    ):
+        out = caster.run(input=_tasks("Black hole poem.", "Autumn poem."))
+
+    assert specify.call_count == 3
+    assert specify.call_args.kwargs["taken_names"] == ["poet"]
+    assert [t.agent_ids for t in out.content.task_list] == [["poet"], ["autumn_poet"]]

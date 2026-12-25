@@ -21,6 +21,7 @@ from fasticrl.reward.core import RewardAgent
 from fasticrl.reward.models.reward_output import RewardOutput
 from fasticrl.reward.prompts import ICRL_REWARD_INPUT_PROMPT
 
+from halex.debug_trace import trace_methods
 from halex.decision.client import DecisionModel, NoulQuestion
 
 logger = logging.getLogger(__name__)
@@ -64,6 +65,7 @@ class RewardRecord:
     reward: int
 
 
+@trace_methods
 class DecisionRewardAgent:
     def __init__(
         self,
@@ -118,6 +120,7 @@ CRITERIA_INPUT_SUFFIX = """
 Grade the output primarily against the evaluation criteria above.""".rstrip()
 
 
+@trace_methods
 class CriteriaRewardAgent(RewardAgent):
     """FastICRL's LLM reward agent, additionally given the generated
     evaluation criteria of each practice task."""

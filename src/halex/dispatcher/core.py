@@ -6,11 +6,13 @@ from functools import wraps
 from agno.agent import Agent
 from agno.models.base import Model
 
+from halex.debug_trace import trace_methods
 from halex.dispatcher.prompts import DISPATCHER_SYSTEM_PROMPT
 
 logger = logging.getLogger(__name__)
 
 
+@trace_methods
 class DispatcherAgent(Agent):
 
     @wraps(Agent.__init__)
