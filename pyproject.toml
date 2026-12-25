@@ -1,12 +1,12 @@
 [project]
 name = "halex"
-version = "0.1.0"
+version = "0.1.1"
 description = "Multi-agent framework that trains and orchestrates specialized Expert Agents on-demand via In-Context Reinforcement Learning."
 readme = "README.md"
 requires-python = ">=3.13"
 license = { file = "LICENSE" }
 authors = [
-    { name = "Maximilian König", email = "47715517+makoeta@users.noreply.github.com" },
+    { name = "Maximilian Koenig", email = "47715517+makoeta@users.noreply.github.com" },
 ]
 keywords = ["llm", "agents", "multi-agent", "in-context-learning", "reinforcement-learning", "mixture-of-experts"]
 classifiers = [
@@ -31,9 +31,9 @@ test = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/makoeta/ICLE"
-Source = "https://github.com/makoeta/ICLE"
-Issues = "https://github.com/makoeta/ICLE/issues"
+Homepage = "https://github.com/halex-labs/halex"
+Source = "https://github.com/halex-labs/halex"
+Issues = "https://github.com/halex-labs/halex/issues"
 
 [build-system]
 requires = ["setuptools>=61"]
