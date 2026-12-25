@@ -186,6 +186,25 @@ def _describe_request(model: Any, kwargs: dict) -> str:
     return f"{header} | {len(messages)} message(s)\n{body}"
 
 
+def _describe_completion(response: Any) -> str:
+    """One line with finish_reason, token usage and reasoning length — the
+    facts needed to tell an empty answer caused by max_tokens (finish_reason
+    "length", reasoning eating the budget) from a server-side failure."""
+    provider_data = getattr(response, "provider_data", None) or {}
+    usage = getattr(response, "response_usage", None)
+    reasoning = getattr(response, "reasoning_content", None)
+    parts = [f"finish_reason={provider_data.get('finish_reason', '?')}"]
+    if usage is not None:
+        parts.append(
+            f"tokens in={getattr(usage, 'input_tokens', '?')} "
+            f"out={getattr(usage, 'output_tokens', '?')} "
+            f"reasoning={getattr(usage, 'reasoning_tokens', '?')}"
+        )
+    if reasoning:
+        parts.append(f"reasoning_chars={len(reasoning)}")
+    return "[" + ", ".join(parts) + "]"
+
+
 def _describe_response(response: Any) -> str:
     content = getattr(response, "content", None)
     parsed = getattr(response, "parsed", None)
@@ -197,13 +216,50 @@ def _describe_response(response: Any) -> str:
         parts.append(f"parsed: {_short(parsed)}")
     if tool_calls:
         parts.append(f"tool_calls: {tool_calls}")
-    return "\n".join(parts) or "<empty>"
+    body = "\n".join(parts) or "<empty>"
+    return f"{_describe_completion(response)}\n{body}"
+
+
+def _install_finish_reason_capture() -> None:
+    """agno's OpenAI-compatible models drop the response's finish_reason.
+    Keep it in ``provider_data["finish_reason"]``, and warn — whatever the
+    log level — when a reply was cut off by the token limit, since agno then
+    silently turns the truncated structured output into a raw string."""
+    try:
+        from agno.models.openai.chat import OpenAIChat
+    except ImportError:  # openai extra not installed
+        return
+
+    original_parse = OpenAIChat._parse_provider_response
+
+    @functools.wraps(original_parse)
+    def parse_provider_response(self, response, *args, **kwargs):
+        model_response = original_parse(self, response, *args, **kwargs)
+        choices = getattr(response, "choices", None) or []
+        finish_reason = getattr(choices[0], "finish_reason", None) if choices else None
+        if finish_reason is not None:
+            if model_response.provider_data is None:
+                model_response.provider_data = {}
+            model_response.provider_data["finish_reason"] = finish_reason
+        if finish_reason == "length":
+            _llm_logger.warning(
+                "LLM reply from %s hit the token limit (max_tokens=%s) %s — "
+                "content is likely truncated or empty",
+                getattr(self, "id", "?"),
+                getattr(self, "max_tokens", None)
+                or getattr(self, "max_completion_tokens", None),
+                _describe_completion(model_response),
+            )
+        return model_response
+
+    OpenAIChat._parse_provider_response = parse_provider_response
 
 
 def install_llm_request_logging() -> None:
     """Patch agno's ``Model`` so every LLM call is logged on ``halex.llm``
-    (request at DEBUG before it is sent, response or error after). Safe to
-    call repeatedly."""
+    (request at DEBUG before it is sent, response — with finish_reason and
+    token usage — or error after). Replies cut off by the token limit are
+    logged at WARNING even without DEBUG. Safe to call repeatedly."""
     global _installed
     with _install_lock:
         if _installed:
@@ -305,4 +361,5 @@ def install_llm_request_logging() -> None:
         Model._ainvoke_with_retry = ainvoke_with_retry
         Model._invoke_stream_with_retry = invoke_stream_with_retry
         Model._ainvoke_stream_with_retry = ainvoke_stream_with_retry
+        _install_finish_reason_capture()
         _installed = True

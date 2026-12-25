@@ -137,11 +137,35 @@ class HALEX(Workflow):
         self.assembler = Assembler(model=model)
 
         self.name = "HALEX Pipeline"
+        # on_error="fail": every step needs the previous step's typed output.
+        # agno's default ("skip") hands the next step an error string instead,
+        # which hides the real error behind "'str' object has no attribute
+        # 'task_list'" in every later step.
         self.steps = [
-            Step(name=STEP_IDENTIFIER.DISPATCH, agent=self.dispatcher_agent),
-            Step(name=STEP_IDENTIFIER.CAST, agent=self.caster_agent),
-            Step(name=STEP_IDENTIFIER.RUNTIME, executor=self.runtime.runtime),
-            Step(name=STEP_IDENTIFIER.ASSEMBLE, executor=self.assembler.assemble),
+            Step(
+                name=STEP_IDENTIFIER.DISPATCH,
+                agent=self.dispatcher_agent,
+                on_error="fail",
+            ),
+            # Casting may train experts for minutes each. One retry is enough
+            # for a flaky call; agno's default of 3 retrained (and failed) the
+            # same expert four times in a row.
+            Step(
+                name=STEP_IDENTIFIER.CAST,
+                agent=self.caster_agent,
+                max_retries=1,
+                on_error="fail",
+            ),
+            Step(
+                name=STEP_IDENTIFIER.RUNTIME,
+                executor=self.runtime.runtime,
+                on_error="fail",
+            ),
+            Step(
+                name=STEP_IDENTIFIER.ASSEMBLE,
+                executor=self.assembler.assemble,
+                on_error="fail",
+            ),
         ]
 
     def run(self, *args, **kwargs):
