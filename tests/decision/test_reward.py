@@ -1,5 +1,7 @@
 from unittest.mock import MagicMock, patch
 
+from fasticrl.reward.models.reward_output import RewardOutput
+
 from halex.campus.models.training_task_list import TrainingTask, TrainingTaskList
 from halex.decision.reward import (
     DEFAULT_CRITERIA,
@@ -43,8 +45,9 @@ def test_decision_reward_falls_back_to_default_criteria():
 
 def test_criteria_reward_agent_puts_criteria_into_prompt(mock_model):
     agent = CriteriaRewardAgent(mock_model, {"T": ["Must mention cats."]})
-    with patch.object(agent, "run", return_value=MagicMock(content="ok")) as run:
-        assert agent.generate_reward_output("T", "out") == "ok"
+    reward = RewardOutput(reward=1)
+    with patch.object(agent, "run", return_value=MagicMock(content=reward)) as run:
+        assert agent.generate_reward_output("T", "out") == reward
     prompt = run.call_args.args[0]
     assert "<output>" in prompt and "out" in prompt
     assert "- Must mention cats." in prompt

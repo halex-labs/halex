@@ -10,13 +10,14 @@ from typing import Annotated, Literal
 
 from agno.agent import Agent
 from agno.models.base import Model
-from agno.run.agent import RunOutput
 from fasticrl.icrl_learner import ICRLLearner
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from halex.campus.models.expert_config import ExpertConfig
+from halex.campus.resilient_learner import ResilientICRLLearner
 from halex.campus.models.training_task_list import TrainingTaskList
 from halex.debug_trace import trace_methods
+from halex.structured_output import run_structured
 from halex.decision.client import DecisionModel
 from halex.decision.reward import (
     CriteriaRewardAgent,
@@ -76,6 +77,10 @@ class Campus(BaseModel):
     # (None = all requested experts at once). Lower it to stay within the
     # provider's rate limits.
     max_parallel_training: Annotated[int | None, Field(default=None, ge=1)]
+    # Calls per structured LLM request during training (1 = no retry). A
+    # training attempt whose learner/reward reply is still unusable after
+    # that is skipped instead of aborting the whole expert training.
+    structured_output_attempts: Annotated[int, Field(default=2, ge=1)]
 
     # Guards the shared lists above while experts train in parallel.
     _lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
@@ -115,12 +120,13 @@ class Campus(BaseModel):
             "Campus curriculum system prompt:\n%s", CAMPUS_AGENT_SYSTEM_PROMPT
         )
 
-        run_output: RunOutput = campus_director.run(f"""Global task: {self.global_task}
+        task_list: TrainingTaskList = run_structured(
+            campus_director,
+            f"""Global task: {self.global_task}
 
-                    Expert task: {expert_task}""")
-
-        task_list: TrainingTaskList = TrainingTaskList.model_validate(
-            run_output.content
+                    Expert task: {expert_task}""",
+            TrainingTaskList,
+            self.structured_output_attempts,
         )
 
         for task in task_list.tasks:
@@ -145,7 +151,9 @@ class Campus(BaseModel):
             return agent
         if self.reward_mode == "llm_criteria":
             learner.reward_agent = CriteriaRewardAgent(
-                copy.deepcopy(self.reward_model), criteria
+                copy.deepcopy(self.reward_model),
+                criteria,
+                attempts=self.structured_output_attempts,
             )
         return None
 
@@ -207,7 +215,8 @@ class Campus(BaseModel):
 
         # Each training gets its own model instances: agno mutates model state
         # during a run, and several experts may be training at once.
-        learner = ICRLLearner(
+        learner = ResilientICRLLearner(
+            attempts=self.structured_output_attempts,
             learner_model=copy.deepcopy(self.learner_model),
             reward_model=copy.deepcopy(self.reward_model),
             strategy_model=copy.deepcopy(self.strategy_model),
