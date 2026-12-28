@@ -132,7 +132,7 @@ class TestCampusSkipsExistingExperts:
     def test_existing_expert_is_not_retrained(self, campus):
         with (
             patch("halex.campus.core.Agent") as MockAgent,
-            patch("halex.campus.core.ResilientICRLLearner") as MockLearner,
+            patch("halex.campus.core.ICRLLearner") as MockLearner,
         ):
             # "General Poem Writer" normalizes to the existing id.
             result = campus.train_new_expert(
@@ -171,7 +171,7 @@ class TestCampusReusesNamedExpert:
         )
         with (
             patch("halex.campus.core.Agent") as MockAgent,
-            patch("halex.campus.core.ResilientICRLLearner") as MockLearner,
+            patch("halex.campus.core.ICRLLearner") as MockLearner,
         ):
             MockAgent.return_value.run.return_value.content = task_list
             MockLearner.return_value.agent_save_state.model_dump.return_value = {

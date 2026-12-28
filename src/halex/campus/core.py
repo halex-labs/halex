@@ -9,15 +9,15 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from agno.agent import Agent
+from agno.exceptions import ModelProviderError
 from agno.models.base import Model
 from fasticrl.icrl_learner import ICRLLearner
+from fasticrl.structured_output import StructuredOutputError, run_structured
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from halex.campus.models.expert_config import ExpertConfig
-from halex.campus.resilient_learner import ResilientICRLLearner
 from halex.campus.models.training_task_list import TrainingTaskList
 from halex.debug_trace import trace_methods
-from halex.structured_output import run_structured
 from halex.decision.client import DecisionModel
 from halex.decision.reward import (
     CriteriaRewardAgent,
@@ -77,10 +77,10 @@ class Campus(BaseModel):
     # (None = all requested experts at once). Lower it to stay within the
     # provider's rate limits.
     max_parallel_training: Annotated[int | None, Field(default=None, ge=1)]
-    # Calls per structured LLM request during training (1 = no retry). A
-    # training attempt whose learner/reward reply is still unusable after
-    # that is skipped instead of aborting the whole expert training.
-    structured_output_attempts: Annotated[int, Field(default=2, ge=1)]
+    # Retries per structured LLM request during training (0 = a single
+    # call). FastICRL skips a training attempt whose learner/reward reply is
+    # still unusable after that, instead of aborting the whole training.
+    structured_output_retries: Annotated[int, Field(default=2, ge=0)]
 
     # Guards the shared lists above while experts train in parallel.
     _lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
@@ -122,11 +122,12 @@ class Campus(BaseModel):
 
         task_list: TrainingTaskList = run_structured(
             campus_director,
+            campus_director.run,
             f"""Global task: {self.global_task}
 
                     Expert task: {expert_task}""",
             TrainingTaskList,
-            self.structured_output_attempts,
+            self.structured_output_retries,
         )
 
         for task in task_list.tasks:
@@ -153,7 +154,7 @@ class Campus(BaseModel):
             learner.reward_agent = CriteriaRewardAgent(
                 copy.deepcopy(self.reward_model),
                 criteria,
-                attempts=self.structured_output_attempts,
+                structured_output_retries=self.structured_output_retries,
             )
         return None
 
@@ -215,8 +216,8 @@ class Campus(BaseModel):
 
         # Each training gets its own model instances: agno mutates model state
         # during a run, and several experts may be training at once.
-        learner = ResilientICRLLearner(
-            attempts=self.structured_output_attempts,
+        learner = ICRLLearner(
+            structured_output_retries=self.structured_output_retries,
             learner_model=copy.deepcopy(self.learner_model),
             reward_model=copy.deepcopy(self.reward_model),
             strategy_model=copy.deepcopy(self.strategy_model),
@@ -228,8 +229,18 @@ class Campus(BaseModel):
         decision_reward = self._install_reward_agent(learner, task_list)
 
         start = time.perf_counter()
+        # A failed attempt is skipped inside auto_learn; it raises
+        # TrainingAbortedError only when training cannot go on.
         learner.auto_learn()
-        learner.update_strategy()
+        try:
+            learner.update_strategy()
+        except (StructuredOutputError, ModelProviderError) as error:
+            logger.warning(
+                "Final strategy update for '%s' failed, keeping the previous "
+                "strategy: %s",
+                expert_name,
+                error,
+            )
         elapsed = time.perf_counter() - start
         if decision_reward is not None:
             with self._lock:

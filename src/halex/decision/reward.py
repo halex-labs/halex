@@ -20,10 +20,10 @@ from agno.models.base import Model
 from fasticrl.reward.core import RewardAgent
 from fasticrl.reward.models.reward_output import RewardOutput
 from fasticrl.reward.prompts import ICRL_REWARD_INPUT_PROMPT
+from fasticrl.structured_output import run_structured
 
 from halex.debug_trace import trace_methods
 from halex.decision.client import DecisionModel, NoulQuestion
-from halex.structured_output import run_structured
 
 logger = logging.getLogger(__name__)
 
@@ -130,11 +130,12 @@ class CriteriaRewardAgent(RewardAgent):
         self,
         model: Model,
         criteria_by_task: dict[str, list[str]] | None = None,
-        attempts: int = 2,
+        structured_output_retries: int = 2,
     ):
-        super().__init__(model=model)
+        super().__init__(
+            model=model, structured_output_retries=structured_output_retries
+        )
         self.criteria_by_task = criteria_by_task or {}
-        self.attempts = attempts
 
     def generate_reward_output(self, task: str, output: str) -> RewardOutput:
         criteria = self.criteria_by_task.get(task) or DEFAULT_CRITERIA
@@ -143,4 +144,6 @@ class CriteriaRewardAgent(RewardAgent):
         ) + CRITERIA_INPUT_SUFFIX.format(
             criteria="\n".join(f"- {c}" for c in criteria)
         )
-        return run_structured(self, prompt, RewardOutput, self.attempts)
+        return run_structured(
+            self, self.run, prompt, RewardOutput, self.structured_output_retries
+        )
