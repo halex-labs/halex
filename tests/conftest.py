@@ -5,7 +5,7 @@ from pathlib import Path
 from agno.models.base import Model
 from agno.models.openai import OpenAIResponses
 from dotenv import load_dotenv
-from fasticrl.models.attempt import Attempt
+from fasticrl.models.strategy_entry import StrategyEntry
 import pytest
 
 from halex.campus.models.expert_config import ExpertConfig
@@ -18,10 +18,14 @@ def _make_dummy_expert(name: str, description: str, task_description: str) -> Ex
         name=name,
         description=description,
         task_description=task_description,
-        strategy=f"Focus on {task_description.lower()} Be vivid, concise, and evocative.",
-        buffer=[
-            Attempt(task=f"{task_description} (example 1)", output="An example poem.", reward=1),
-            Attempt(task=f"{task_description} (example 2)", output="Another example poem.", reward=1),
+        # Newest first: only strategies[0] reaches the runtime prompt.
+        strategies=[
+            StrategyEntry(
+                strategy=f"Focus on {task_description.lower()} Be vivid, concise, and evocative.",
+                deltas=["Added: be concise."],
+                explorations=["Try a fixed rhyme scheme."],
+            ),
+            StrategyEntry(strategy=f"Superseded draft strategy for {task_description.lower()}"),
         ],
     )
 

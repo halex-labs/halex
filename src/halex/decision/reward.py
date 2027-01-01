@@ -20,6 +20,7 @@ from agno.models.base import Model
 from fasticrl.reward.core import RewardAgent
 from fasticrl.reward.models.reward_output import RewardOutput
 from fasticrl.reward.prompts import ICRL_REWARD_INPUT_PROMPT
+from fasticrl.structured_output import run_structured
 
 from halex.decision.client import DecisionModel, NoulQuestion
 
@@ -135,4 +136,9 @@ class CriteriaRewardAgent(RewardAgent):
         ) + CRITERIA_INPUT_SUFFIX.format(
             criteria="\n".join(f"- {c}" for c in criteria)
         )
-        return self.run(prompt).content
+        # Checked and retried like FastICRL's own reward agent, so a bad reply
+        # raises StructuredOutputError (a skipped attempt) instead of
+        # returning a raw string that crashes the training loop.
+        return run_structured(
+            self, self.run, prompt, RewardOutput, self.structured_output_retries
+        )

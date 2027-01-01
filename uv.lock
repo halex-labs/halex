@@ -121,16 +121,16 @@ wheels = [
 
 [[package]]
 name = "fasticrl"
-version = "1.1.1"
+version = "2.0.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "agno" },
     { name = "pyyaml" },
     { name = "tqdm" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/fa/d2/8e7233feec1d3159485cb5c7387c1bb510c5e1d6a0660aa66dd952a7f0f2/fasticrl-1.1.1.tar.gz", hash = "sha256:efc69e8f8d18719813073c39a018d7893edf1c0754c069306bc21ab0326b6ff2", size = 9808, upload-time = "2026-07-13T14:04:52.951Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4a/b0/dd3283413f71a21b3b0e22192ce6d7959bb19cc3c8b207ae41fe0243324c/fasticrl-2.0.1.tar.gz", hash = "sha256:02edc9923282b8816b9e93a95bcaab98365c3067c39109d3d41fd21278a98e6c", size = 16000, upload-time = "2027-01-01T13:28:35.787Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2b/fc/be2f2c14b95aa673df14bdae189f9361c9f2e17126a0580a6be45b7cc9d5/fasticrl-1.1.1-py3-none-any.whl", hash = "sha256:38050117f48799121ad43e4e7312274474ac7301b4fb091c0013f1d4645d7ca5", size = 15508, upload-time = "2026-07-13T14:04:51.726Z" },
+    { url = "https://files.pythonhosted.org/packages/58/ad/8b9c6ec2eca96cf16ff7dfc2ac5b0d91139d08f0c426559608561e010e93/fasticrl-2.0.1-py3-none-any.whl", hash = "sha256:169fc7e961f627ad592846959b2d0c7e45265d9da2f2c4a6cffdb70ca38a21cb", size = 22931, upload-time = "2027-01-01T13:28:34.545Z" },
 ]
 
 [[package]]
@@ -177,7 +177,7 @@ test = [
 requires-dist = [
     { name = "agno", specifier = ">=2.6.9" },
     { name = "fastapi", specifier = ">=0.136.3" },
-    { name = "fasticrl", specifier = "==1.1.1" },
+    { name = "fasticrl", specifier = "==2.0.1" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "openai", marker = "extra == 'test'", specifier = ">=2.38.0" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=9.0.3" },

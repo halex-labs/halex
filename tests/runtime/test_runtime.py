@@ -293,7 +293,7 @@ class TestRuntimeOriginalRequest:
 
 class TestRuntimeExpertPrompt:
     """The expert the Runtime actually executes must carry its trained
-    strategy and experience buffer — not just the one-line description the
+    strategy — not just the one-line description the
     Caster uses for assignment."""
 
     def _loaded_expert_system_message(self, runtime, caster_task) -> str:
@@ -322,7 +322,7 @@ class TestRuntimeExpertPrompt:
         assert expected.strategy
         assert expected.strategy in system_message
 
-    def test_loaded_expert_prompt_injects_buffer(self, mock_model):
+    def test_loaded_expert_prompt_omits_superseded_strategies(self, mock_model):
         runtime = Runtime(model=mock_model, expert_save_dir=DUMMY_EXPERTS_DIR)
         caster_task = CasterTask(
             task_id="T1", description="Write a poem.", agent_ids=["general_poem_writer"]
@@ -333,8 +333,6 @@ class TestRuntimeExpertPrompt:
 
         system_message = self._loaded_expert_system_message(runtime, caster_task)
 
-        assert expected.buffer
-        for attempt in expected.buffer:
-            assert attempt.task in system_message
-            assert attempt.output in system_message
-            assert str(attempt.reward) in system_message
+        assert len(expected.strategies) > 1
+        for entry in expected.strategies[1:]:
+            assert entry.strategy not in system_message

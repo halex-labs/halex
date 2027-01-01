@@ -24,10 +24,21 @@ class TestFromYaml:
         config = ExpertConfig.from_yaml(GENERAL_POEM_WRITER)
         assert config.strategy
 
-    def test_loads_buffer(self):
+    def test_loads_strategy_history(self):
         config = ExpertConfig.from_yaml(GENERAL_POEM_WRITER)
-        assert config.buffer
-        assert len(config.buffer) > 0
+        assert len(config.strategies) > 1
+        assert config.strategy == config.strategies[0].strategy
+
+    def test_loads_v1_format(self, tmp_path):
+        """Experts saved with FastICRL 1.x (strategy + buffer) still load."""
+        path = tmp_path / "v1.yaml"
+        path.write_text(
+            "name: old\ntask_description: Write a poem.\nstrategy: Be vivid.\n"
+            "buffer:\n- task: t\n  output: o\n  reward: 5\n"
+        )
+        config = ExpertConfig.from_yaml(path)
+        assert config.strategy == "Be vivid."
+        assert len(config.strategies) == 1
 
     def test_loads_task_description(self):
         config = ExpertConfig.from_yaml(GENERAL_POEM_WRITER)
@@ -86,12 +97,12 @@ class TestToYaml:
         reloaded = ExpertConfig.from_yaml(out_path + YAML_SUFFIX)
         assert reloaded.strategy == original.strategy
 
-    def test_round_trip_buffer_length(self, tmp_path):
+    def test_round_trip_strategy_history(self, tmp_path):
         original = ExpertConfig.from_yaml(GENERAL_POEM_WRITER)
         out_path = str(tmp_path / "round_trip")
         original.to_yaml(out_path)
         reloaded = ExpertConfig.from_yaml(out_path + YAML_SUFFIX)
-        assert len(reloaded.buffer) == len(original.buffer)
+        assert reloaded.strategies == original.strategies
 
 
 class TestToAgent:
@@ -120,21 +131,18 @@ class TestToAgent:
         agent = config.to_agent()
         assert config.task_description in agent.system_message
 
-    def test_agent_system_message_injects_buffer_outputs(self):
+    def test_agent_system_message_omits_superseded_strategies(self):
         config = ExpertConfig.from_yaml(GENERAL_POEM_WRITER)
         agent = config.to_agent()
-        assert config.buffer  # fixture sanity check
-        for attempt in config.buffer:
-            assert attempt.task in agent.system_message
-            assert attempt.output in agent.system_message
-            assert str(attempt.reward) in agent.system_message
+        assert len(config.strategies) > 1  # fixture sanity check
+        for entry in config.strategies[1:]:
+            assert entry.strategy not in agent.system_message
 
     def test_agent_system_message_omits_empty_sections(self):
         """Section handling is owned by FastICRL's eval rendering: empty
-        strategy/buffer/task_description must not leave empty sections."""
+        strategies/task_description must not leave empty sections."""
         config = ExpertConfig.from_yaml(GENERAL_POEM_WRITER)
-        config.strategy = ""
-        config.buffer = []
+        config.strategies = []
         config.task_description = ""
         agent = config.to_agent()
         assert agent.system_message.startswith(config.description)

@@ -1,5 +1,9 @@
 from unittest.mock import MagicMock, patch
 
+import pytest
+from fasticrl.reward.models.reward_output import RewardOutput
+from fasticrl.structured_output import StructuredOutputError
+
 from halex.campus.models.training_task_list import TrainingTask, TrainingTaskList
 from halex.decision.reward import (
     DEFAULT_CRITERIA,
@@ -43,11 +47,22 @@ def test_decision_reward_falls_back_to_default_criteria():
 
 def test_criteria_reward_agent_puts_criteria_into_prompt(mock_model):
     agent = CriteriaRewardAgent(mock_model, {"T": ["Must mention cats."]})
-    with patch.object(agent, "run", return_value=MagicMock(content="ok")) as run:
-        assert agent.generate_reward_output("T", "out") == "ok"
+    reward = RewardOutput(reward=7)
+    with patch.object(agent, "run", return_value=MagicMock(content=reward)) as run:
+        assert agent.generate_reward_output("T", "out") == reward
     prompt = run.call_args.args[0]
     assert "<output>" in prompt and "out" in prompt
     assert "- Must mention cats." in prompt
+
+
+def test_criteria_reward_agent_raises_on_unparseable_reply(mock_model):
+    """A non-RewardOutput reply is retried, then raises StructuredOutputError,
+    which FastICRL's training loop treats as one skipped attempt."""
+    agent = CriteriaRewardAgent(mock_model, {"T": ["c"]})
+    with patch.object(agent, "run", return_value=MagicMock(content="not json")) as run:
+        with pytest.raises(StructuredOutputError):
+            agent.generate_reward_output("T", "out")
+    assert run.call_count == agent.structured_output_retries + 1
 
 
 def test_training_task_list_exposes_criteria():

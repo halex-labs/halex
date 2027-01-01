@@ -33,9 +33,9 @@ class ExpertConfig(AgentSaveState):
 
     def to_agent(self) -> Agent:
         """The runtime agent runs on FastICRL's eval rendering (inherited via
-        AgentSaveState): identity framing, frozen-policy instructions, learned
-        strategy, and the experience buffer in the same XML format used during
-        training. The one-line ``description`` the Caster picks experts by is
+        AgentSaveState): identity framing, frozen-policy instructions and the
+        newest learned strategy (FastICRL 2.x keeps the strategy history but
+        no experience buffer). The one-line ``description`` the Caster picks experts by is
         prepended."""
         return Agent(
             name=self.name,

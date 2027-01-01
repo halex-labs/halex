@@ -19,7 +19,7 @@ classifiers = [
 dependencies = [
     "agno>=2.6.9",
     "fastapi>=0.136.3",
-    "fasticrl==1.1.1",
+    "fasticrl==2.0.1",
     "httpx>=0.28.1",
     "python-dotenv>=1.2.2",
 ]

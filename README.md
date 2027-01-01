@@ -49,7 +49,7 @@ The **Campus** is where Expert Agents are born. When the Caster determines no su
 
 1. **Generates a training curriculum** — a synthetic sequence of progressively harder tasks tailored to the required domain
 2. **Runs ICRL training** via [FastICRL](https://github.com/makoeta/FastICRL) — the agent iterates through tasks using an explore/exploit loop guided by reward signals
-3. **Distills a strategy** — the agent's learned strategy is saved alongside its experience buffer as a `.yaml` file in the expert save directory
+3. **Distills a strategy** — the agent's strategy history (newest first, with the deltas between versions) is saved as a `.yaml` file in the expert save directory
 
 Saved experts are loaded automatically on future runs, so the pool of available specialists grows over time.
 
@@ -143,7 +143,7 @@ pipeline = HALEX(..., verbose=True, log_file="run.log")   # custom log file
 pipeline = HALEX(..., verbose=True, log_file=None)        # console only
 ```
 
-Step summaries are logged at `INFO`; full step contents (system prompts — including each expert's learned strategy and experience buffer —, input prompts, task outputs, final answer) at `DEBUG`. Outside the pipeline you can enable the same logging directly:
+Step summaries are logged at `INFO`; full step contents (system prompts — including each expert's learned strategy —, input prompts, task outputs, final answer) at `DEBUG`. Outside the pipeline you can enable the same logging directly:
 
 ```python
 from halex.log_setup import enable_verbose_logging
